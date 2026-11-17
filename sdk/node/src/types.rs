@@ -267,6 +267,9 @@ pub struct VmResourcesConfig {
     /// Leave `/workspace` to the image: no storage-disk workspace is bound
     /// there and no `/workspace` link is made (default: false).
     pub no_workspace: Option<bool>,
+    /// Run x86_64 binaries through Rosetta 2 on Apple Silicon, and pull the image
+    /// for `linux/amd64`. Local target only (default: false).
+    pub rosetta: Option<bool>,
     /// Network backend: `"tsi"` (outbound-only, the default for plain network
     /// access) or `"virtio-net"`. A machine that will be checkpointed and have
     /// its egress policy changed later needs virtio-net, since the policy is

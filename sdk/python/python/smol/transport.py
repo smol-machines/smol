@@ -566,6 +566,8 @@ def _native_config(name: str, config: MachineConfig) -> dict:
                 res["cuda"] = r.cuda
             if r.no_workspace is not None:
                 res["no_workspace"] = r.no_workspace
+            if r.rosetta is not None:
+                res["rosetta"] = r.rosetta
         cfg["resources"] = res
     return cfg
 

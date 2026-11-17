@@ -498,6 +498,7 @@ export function toNativeConfig(
             diskDurability: config.resources?.diskDurability,
             cuda: config.resources?.cuda,
             noWorkspace: config.resources?.noWorkspace,
+            rosetta: config.resources?.rosetta,
             networkBackend: config.resources?.networkBackend,
           }
         : undefined,

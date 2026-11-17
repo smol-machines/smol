@@ -71,6 +71,9 @@ class ResourceSpec:
     ``/workspace`` itself (syncs a folder into it or mounts its own disk there).
     Local and cloud targets (cloud needs a control plane with workspace-less
     create). Default: False."""
+    rosetta: Optional[bool] = None
+    """Run x86_64 binaries through Rosetta 2 on Apple Silicon, and pull the
+    image for ``linux/amd64``. Local target only. Default: False."""
 
 
 @dataclass

@@ -51,6 +51,7 @@ export interface NativeResources {
   diskDurability?: "full" | "deferred" | undefined;
   cuda?: boolean | undefined;
   noWorkspace?: boolean | undefined;
+  rosetta?: boolean | undefined;
   networkBackend?: string | undefined;
 }
 

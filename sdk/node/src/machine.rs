@@ -223,6 +223,12 @@ impl NapiMachine {
     #[napi(constructor)]
     pub fn new(config: MachineConfig) -> napi::Result<Self> {
         let (spec, credential_values) = create_spec(&config)?;
+        crate::rosetta_pull::refuse_rosetta_host_fetch(
+            &config.name,
+            config.image.as_deref(),
+            &spec,
+        )
+        .into_napi()?;
         let runtime = runtime().into_napi()?;
         runtime
             .create_machine_with_spec(&config.name, config.image.as_deref(), &spec)
@@ -1078,6 +1084,7 @@ fn create_spec(
         disk_durability,
         cuda,
         no_workspace,
+        rosetta,
         network_backend,
     } = resources;
     let (credentials, credential_values) = credential_policy(credentials.unwrap_or_default());
@@ -1107,6 +1114,7 @@ fn create_spec(
         gpu: gpu.unwrap_or(false),
         gpu_vram_mib,
         cuda: cuda.unwrap_or(false),
+        rosetta: rosetta.unwrap_or(false),
         forkable: forkable.unwrap_or(false),
         ephemeral: !persistent.unwrap_or(false),
         detached: detached.unwrap_or(false),
