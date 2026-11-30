@@ -132,7 +132,9 @@ jobs:
       - name: Check bundled binaries against the glibc floor
         if: matrix.use_zig == '1'
         run: |
-          mkdir -p bundle-check && tar -xzf dist/smol-*-${{ matrix.platform }}.tar.gz -C bundle-check
+          # The guest rootfs runs against its own libc inside the VM.
+          mkdir -p bundle-check
+          tar --exclude='*/agent-rootfs' -xzf dist/smol-*-${{ matrix.platform }}.tar.gz -C bundle-check
           scripts/check-glibc-floor.sh 2.28 bundle-check
 
       - uses: actions/upload-artifact@v4
