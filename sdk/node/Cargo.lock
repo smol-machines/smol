@@ -3824,7 +3824,7 @@ dependencies = [
 
 [[package]]
 name = "smolfile"
-version = "1.37.7"
+version = "1.37.0"
 dependencies = [
  "serde",
  "smolvm-protocol",
@@ -3834,7 +3834,7 @@ dependencies = [
 
 [[package]]
 name = "smolvm"
-version = "1.37.7"
+version = "1.37.0"
 dependencies = [
  "anyhow",
  "async-stream",
@@ -3914,7 +3914,7 @@ dependencies = [
 
 [[package]]
 name = "smolvm-checkpoint"
-version = "1.37.7"
+version = "1.37.0"
 dependencies = [
  "hex",
  "libc",
@@ -3930,7 +3930,7 @@ dependencies = [
 
 [[package]]
 name = "smolvm-credentials"
-version = "1.37.7"
+version = "1.37.0"
 dependencies = [
  "aho-corasick",
  "anyhow",
@@ -3956,7 +3956,7 @@ dependencies = [
 
 [[package]]
 name = "smolvm-cuda"
-version = "1.37.7"
+version = "1.37.0"
 dependencies = [
  "getrandom 0.3.4",
  "libc",
@@ -3965,7 +3965,7 @@ dependencies = [
 
 [[package]]
 name = "smolvm-network"
-version = "1.37.7"
+version = "1.37.0"
 dependencies = [
  "crossbeam-queue",
  "getrandom 0.3.4",
@@ -3982,7 +3982,7 @@ dependencies = [
 
 [[package]]
 name = "smolvm-oci-layer"
-version = "1.37.7"
+version = "1.37.0"
 dependencies = [
  "flate2",
  "libc",
@@ -3993,7 +3993,7 @@ dependencies = [
 
 [[package]]
 name = "smolvm-pack"
-version = "1.37.7"
+version = "1.37.0"
 dependencies = [
  "crc32fast",
  "libc",
@@ -4013,14 +4013,14 @@ dependencies = [
 
 [[package]]
 name = "smolvm-paths"
-version = "1.37.7"
+version = "1.37.0"
 dependencies = [
  "dirs",
 ]
 
 [[package]]
 name = "smolvm-protocol"
-version = "1.37.7"
+version = "1.37.0"
 dependencies = [
  "base64 0.22.1",
  "serde",
@@ -4030,7 +4030,7 @@ dependencies = [
 
 [[package]]
 name = "smolvm-registry"
-version = "1.37.7"
+version = "1.37.0"
 dependencies = [
  "bytes",
  "filetime",
