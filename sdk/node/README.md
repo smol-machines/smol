@@ -5,10 +5,13 @@ run. The SDK is linked into your process via a native addon; the VMM itself is
 a separate `smol-vmm` helper (seccomp- and Landlock-confined on Linux), so a
 guest escape lands there and not in your application.
 
-> **Supported platforms** (native *local* transport): macOS **Apple Silicon**, **Windows x64** with Windows Hypervisor Platform enabled, and
+> **Supported platforms** (native *local* transport): macOS **Apple Silicon**,
+> **Windows x64** with Windows Hypervisor Platform, and
 > **Linux x64/arm64 with glibc ≥ 2.28** (RHEL 8+, Debian 10+, Ubuntu 18.10+, Amazon
 > Linux 2023). The **cloud** transport works anywhere the package installs.
 > Not yet prebuilt: macOS Intel, and Linux with glibc < 2.28 (Amazon Linux 2).
+> On Windows, enable Developer Mode or run the first boot from an elevated shell
+> so the guest filesystem can create symbolic links.
 >
 > The local engine for your platform (native addon, boot helper, hypervisor
 > libraries and guest rootfs) installs automatically as an optional dependency,
@@ -265,7 +268,8 @@ Errors are typed: `SmolError` (with `.code`), `ExecutionError`, `NotSupportedErr
 
 ### Machines that outlive the process (local)
 
-A local machine normally dies with the process that started it: the engine
+On Windows, call `delete()` explicitly. A VM can survive an application crash.
+On macOS and Linux, a local machine normally dies with the process that started it: the engine
 arms a parent-death watchdog, and the SDK stops the machines it owns on
 SIGINT/SIGTERM. A long-running host service whose own restarts must not take
 its machines down opts out with `detach`, labels its machines so it can tell
