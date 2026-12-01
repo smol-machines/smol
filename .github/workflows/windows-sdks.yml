@@ -33,7 +33,10 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: ${{ env.ENGINE_REPO }}
-          ref: ${{ env.ENGINE_TAG }}
+          # The preview includes the Windows shutdown fix (smolvm#2519) in
+          # the host bindings. Its guest and helper are unchanged from v1.38.0.
+          # Release builds use the same tag for source and runtime assets.
+          ref: ${{ inputs.engine_version || 'e96f9f71ec57dde92f1a0dec00398ee34474b5c0' }}
           path: engine
       - uses: actions/checkout@v4
         with:
@@ -89,6 +92,7 @@ jobs:
           python -m pip install ../../python/dist/*.whl
           python windows-local.py --allow-no-whp
       - uses: actions/upload-artifact@v4
+        if: github.event_name != 'pull_request'
         with:
           name: node-native-x86_64-pc-windows-msvc
           path: |
@@ -96,7 +100,17 @@ jobs:
             engine/smol/sdk/node/native/**
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
+        if: github.event_name != 'pull_request'
         with:
           name: py-wheel-x86_64-pc-windows-msvc
           path: engine/smol/sdk/python/dist/*.whl
+          if-no-files-found: error
+      - name: Upload installable Windows packages
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64-sdks
+          path: |
+            engine/smol/sdk/node/*.tgz
+            engine/smol/sdk/python/dist/*.whl
           if-no-files-found: error
