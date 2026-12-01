@@ -10,6 +10,7 @@ on:
     paths:
       - '.github/workflows/windows-sdks.yml'
       - 'scripts/bundle-windows.py'
+      - 'scripts/test/windows-local.*'
       - 'sdk/node/**'
       - 'sdk/python/**'
       - 'sdk/shared/**'
@@ -20,6 +21,10 @@ permissions:
 jobs:
   packages:
     runs-on: windows-2022
+    timeout-minutes: 90
+    concurrency:
+      group: windows-packages-${{ github.ref }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     env:
       ENGINE_TAG: ${{ inputs.engine_version || 'v1.38.0' }}
       ENGINE_REPO: ${{ vars.SMOLVM_ENGINE_REPO || 'smol-machines/smolvm' }}
@@ -34,6 +39,9 @@ jobs:
         with:
           path: engine/smol
       - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: engine/smol/sdk/node -> ../../../../target
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -53,6 +61,7 @@ jobs:
           cp -R runtime/. engine/smol/sdk/node/native/win32-x64/
           cp -R runtime/. engine/smol/sdk/python/python/smol/
       - name: Build Node addon
+        shell: bash
         working-directory: engine/smol/sdk/node
         run: |
           npm ci
@@ -75,9 +84,10 @@ jobs:
           cd consumer
           npm init -y
           npm install ../*.tgz --offline
-          node -e "const a=require('smolmachines').Machine.localAvailability(); if (!a.available && a.code !== 'HYPERVISOR_UNAVAILABLE') throw Error(JSON.stringify(a))"
+          cp ../../../scripts/test/windows-local.* .
+          node windows-local.cjs --allow-no-whp
           python -m pip install ../../python/dist/*.whl
-          python -c "from smol import local_availability; a=local_availability(); assert a[0] or a[1]=='HYPERVISOR_UNAVAILABLE', a"
+          python windows-local.py --allow-no-whp
       - uses: actions/upload-artifact@v4
         with:
           name: node-native-x86_64-pc-windows-msvc

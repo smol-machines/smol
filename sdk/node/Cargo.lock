@@ -3813,6 +3813,7 @@ checksum = "67b1b7a3b5fe4f1376887184045fcf45c69e92af734b7aaddc05fb777b6fbd03"
 name = "smol-node"
 version = "1.37.4"
 dependencies = [
+ "libloading",
  "napi",
  "napi-build",
  "napi-derive",
@@ -3820,6 +3821,7 @@ dependencies = [
  "smolvm",
  "smolvm-protocol",
  "tokio",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -3934,6 +3936,7 @@ version = "1.37.0"
 dependencies = [
  "aho-corasick",
  "anyhow",
+ "base64 0.22.1",
  "bytes",
  "flate2",
  "futures-util",

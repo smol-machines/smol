@@ -186,16 +186,19 @@ impl NapiMachine {
         if let Err(err) = smolvm::platform::linux::check_kvm_available() {
             return unavailable(err);
         }
-        match smolvm::vm::backend::LibkrunBackend::new() {
-            Ok(backend) if smolvm::vm::VmBackend::is_available(&backend) => HostAvailability {
-                available: true,
-                code: None,
-                reason: None,
-            },
-            Ok(_) => unavailable(smolvm::Error::HypervisorUnavailable(
+        #[cfg(windows)]
+        if let Err(err) = crate::windows_host::check_whp() {
+            return unavailable(err);
+        }
+        if smolvm::agent::find_lib_dir().is_none() {
+            return unavailable(smolvm::Error::HypervisorUnavailable(
                 "libkrun was not found; reinstall the SDK or set SMOLVM_LIB_DIR".into(),
-            )),
-            Err(err) => unavailable(err),
+            ));
+        }
+        HostAvailability {
+            available: true,
+            code: None,
+            reason: None,
         }
     }
 
