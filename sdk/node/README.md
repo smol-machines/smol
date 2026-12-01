@@ -5,7 +5,7 @@ run. The SDK is linked into your process via a native addon; the VMM itself is
 a separate `smol-vmm` helper (seccomp- and Landlock-confined on Linux), so a
 guest escape lands there and not in your application.
 
-> **Supported platforms** (native *local* transport): macOS **Apple Silicon**, and
+> **Supported platforms** (native *local* transport): macOS **Apple Silicon**, **Windows x64** with Windows Hypervisor Platform enabled, and
 > **Linux x64/arm64 with glibc ≥ 2.28** (RHEL 8+, Debian 10+, Ubuntu 18.10+, Amazon
 > Linux 2023). The **cloud** transport works anywhere the package installs.
 > Not yet prebuilt: macOS Intel, and Linux with glibc < 2.28 (Amazon Linux 2).
@@ -162,8 +162,7 @@ const ws = new WebSocket(wsUrl, { headers });   // e.g. the `ws` package
 npm install smolmachines
 ```
 
-Requires Node.js ≥ 18 on a host the engine supports (macOS Apple Silicon, or Linux
-with KVM).
+Requires Node.js ≥ 18 on a host the engine supports (macOS Apple Silicon, Windows x64 with Windows Hypervisor Platform, or Linux with KVM).
 
 Bun 1.3.14 and newer uses the same API, including zero-configuration local
 machines—the package automatically configures its bundled hypervisor, boot

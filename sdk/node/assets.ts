@@ -30,6 +30,7 @@ import { requireFrom, sdkDir } from './runtime-require';
  *  user downloads one platform's runtime instead of all of them. Names follow
  *  the napi-rs triples `binding.js` already falls back to. */
 export const PLATFORM_PACKAGES: Readonly<Record<string, string>> = {
+  'win32-x64': 'smolmachines-win32-x64-msvc',
   'darwin-arm64': 'smolmachines-darwin-arm64',
   'linux-x64': 'smolmachines-linux-x64-gnu',
   'linux-arm64': 'smolmachines-linux-arm64-gnu',

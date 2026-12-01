@@ -16,6 +16,7 @@ classifiers = [
     "Intended Audience :: Developers",
     "License :: OSI Approved :: Apache Software License",
     "Operating System :: MacOS",
+    "Operating System :: Microsoft :: Windows",
     "Operating System :: POSIX :: Linux",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.9",
@@ -80,6 +81,9 @@ include = [
     # NEEDED dangles (auditwheel repair then fails to locate it).
     "python/smol/smol_virgl_stub.so",
     "python/smol/smol-vmm",
+    "python/smol/smol-vmm.exe",
+    "python/smol/krun.dll",
+    "python/smol/libkrunfw.dll",
     "python/smol/agent-rootfs.tar",
     "python/smol/agent-rootfs.tar.zst",
     # Disk templates (Linux): bundle-native.sh builds them beside the rootfs tarball.

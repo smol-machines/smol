@@ -22,7 +22,7 @@ locally (embedded engine, no server) or against **smol cloud** — the
 backend is chosen via `ConnectOptions` / `SMOL_CLOUD_TOKEN`. Mirrors the
 [Node SDK](../node).
 
-> **Supported platforms** (native *local* transport): macOS **Apple Silicon**, and
+> **Supported platforms** (native *local* transport): macOS **Apple Silicon**, **Windows x64** with Windows Hypervisor Platform enabled, and
 > **Linux x64/arm64 with glibc ≥ 2.28** (RHEL 8+, Debian 10+, Ubuntu 18.10+, Amazon
 > Linux 2023; the wheel is tagged `manylinux_2_28`). The **cloud** transport works
 > anywhere the wheel installs. Not yet published: macOS Intel, and glibc < 2.28
