@@ -341,7 +341,7 @@ def _load_native() -> Any:
 
 
 # Hosts with a prebuilt local engine: (sys.platform, machine) pairs.
-_SUPPORTED_LOCAL = {("darwin", "arm64"), ("linux", "x86_64"), ("linux", "aarch64")}
+_SUPPORTED_LOCAL = {("win32", "amd64"), ("win32", "x86_64"), ("darwin", "arm64"), ("linux", "x86_64"), ("linux", "aarch64")}
 # Oldest glibc the Linux prebuilt engine runs on.
 _MIN_GLIBC = (2, 34)
 
@@ -368,7 +368,7 @@ def local_availability() -> "tuple[bool, Optional[str], Optional[str]]":
             False,
             "UNSUPPORTED_PLATFORM",
             f"no prebuilt local engine for {sys.platform}/{machine} (supported: macOS "
-            "Apple Silicon, Linux x86_64/aarch64 with glibc); the cloud target works "
+            "Apple Silicon, Windows x64, Linux x86_64/aarch64 with glibc); the cloud target works "
             "on any platform",
         )
     if sys.platform.startswith("linux"):

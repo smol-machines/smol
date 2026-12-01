@@ -22,6 +22,10 @@ use smolvm::agent::ExecEvent;
 use smolvm::embedded::{runtime, ExecCancel, ExecOptions, ForkSourcePolicy};
 use smolvm::error::{AgentErrorKind, Error as SmolvmError};
 
+#[cfg(windows)]
+#[path = "../../rust/src/windows_host.rs"]
+mod windows_host;
+
 #[path = "../../shared/exec_stream_utf8.rs"]
 mod exec_stream_utf8;
 use exec_stream_utf8::Utf8ExecStream;
@@ -776,13 +780,16 @@ impl Machine {
         if let Err(e) = smolvm::platform::linux::check_kvm_available() {
             return unavailable(e);
         }
-        match smolvm::vm::backend::LibkrunBackend::new() {
-            Ok(backend) if smolvm::vm::VmBackend::is_available(&backend) => (true, None, None),
-            Ok(_) => unavailable(SmolvmError::HypervisorUnavailable(
-                "libkrun was not found; reinstall the SDK or set SMOLVM_LIB_DIR".into(),
-            )),
-            Err(e) => unavailable(e),
+        #[cfg(windows)]
+        if let Err(err) = crate::windows_host::check_whp() {
+            return unavailable(smolvm::Error::HypervisorUnavailable(err));
         }
+        if smolvm::agent::find_lib_dir().is_none() {
+            return unavailable(SmolvmError::HypervisorUnavailable(
+                "libkrun was not found; reinstall the SDK or set SMOLVM_LIB_DIR".into(),
+            ));
+        }
+        (true, None, None)
     }
 
     /// Attach to an existing machine by name, starting it if stopped

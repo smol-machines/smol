@@ -22,7 +22,7 @@ LICENSES = REPO / "licenses"
 
 # (bundled file prefix, name, license, upstream, license files)
 COMPONENTS = [
-    ("libkrun.", "libkrun", "Apache-2.0", "https://github.com/smol-machines/libkrun",
+    (("libkrun.", "krun.dll"), "libkrun", "Apache-2.0", "https://github.com/smol-machines/libkrun",
      ["libkrun-LICENSE.txt"]),
     ("libkrunfw.", "libkrunfw and the Linux kernel it embeds",
      "LGPL-2.1-only (library), GPL-2.0-only (kernel)",

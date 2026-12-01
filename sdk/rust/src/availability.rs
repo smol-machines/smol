@@ -58,7 +58,13 @@ fn check_hypervisor() -> Result<()> {
     }
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+#[cfg(windows)]
+fn check_hypervisor() -> Result<()> {
+    crate::windows_host::check_whp()
+        .map_err(|reason| Error::new(ErrorKind::HypervisorUnavailable, reason))
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 fn check_hypervisor() -> Result<()> {
     // Only reachable with SMOLVM set on a platform with no engine release;
     // that binary's own start is the check.

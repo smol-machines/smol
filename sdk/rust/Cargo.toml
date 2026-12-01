@@ -48,3 +48,8 @@ http-body-util = "0.1"
 [dev-dependencies]
 # The mock control plane in tests/ asserts on the exact JSON the SDK sends.
 serde_json = "1"
+
+[target.'cfg(windows)'.dependencies]
+libloading = "0.8"
+windows-sys = { version = "0.60", features = ["Win32_System_Hypervisor"] }
+zip = { version = "9", default-features = false, features = ["deflate-flate2"] }

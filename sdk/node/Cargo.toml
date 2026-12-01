@@ -24,3 +24,7 @@ tokio = { version = "1", features = ["rt", "sync"] }
 [build-dependencies]
 napi-build = "2"
 pkg-config = "0.3"
+
+[target.'cfg(windows)'.dependencies]
+libloading = "0.8"
+windows-sys = { version = "0.60", features = ["Win32_System_Hypervisor"] }

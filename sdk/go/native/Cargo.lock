@@ -3695,10 +3695,12 @@ name = "smol-go"
 version = "1.37.4"
 dependencies = [
  "base64 0.22.1",
+ "libloading",
  "serde",
  "serde_json",
  "smolvm",
  "smolvm-protocol",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]

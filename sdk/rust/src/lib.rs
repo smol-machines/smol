@@ -133,6 +133,8 @@ pub mod kubernetes;
 mod machine;
 mod transport;
 mod tunnel;
+#[cfg(windows)]
+mod windows_host;
 
 pub use assets::{configure_runtime_assets, RuntimeAssets};
 pub use availability::local_availability;

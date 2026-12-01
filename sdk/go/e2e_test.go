@@ -14,7 +14,7 @@ import (
 
 // End-to-end tests against the real local engine. They boot microVMs, so they
 // run only with SMOL_E2E=1 on a host the engine supports (macOS Apple Silicon,
-// or Linux with /dev/kvm), with network access to pull the test image. Point
+// Windows x64 with WHP, or Linux with /dev/kvm), with network access to pull the test image. Point
 // SMOLMACHINES_RUNTIME_DIR at an unpacked runtime bundle to test a local build.
 
 func requireE2E(t *testing.T) {

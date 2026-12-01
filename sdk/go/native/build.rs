@@ -12,6 +12,9 @@
 use std::path::PathBuf;
 
 fn main() {
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        return;
+    }
     // Run time: relocatable rpaths FIRST. These let a shipped runtime bundle
     // load the dylibs beside `libsmol_go`, independent of the machine that
     // built it. Harmless during local dev (the loader just falls through to

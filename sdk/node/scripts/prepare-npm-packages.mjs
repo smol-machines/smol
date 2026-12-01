@@ -24,6 +24,7 @@ import { join, resolve } from 'node:path';
 // (see PLATFORM_PACKAGES in assets.ts) plus the npm install constraints and the
 // library files that must be present (the names the engine and libkrun open).
 const PLATFORMS = {
+  'win32-x64-msvc': { dir: 'win32-x64', os: 'win32', cpu: 'x64', libs: ['krun.dll', 'libkrunfw.dll', 'storage-template.ext4.zst', 'overlay-template.ext4.zst'], label: 'Windows x64' },
   'darwin-arm64': { dir: 'darwin-arm64', os: 'darwin', cpu: 'arm64', libs: ['libkrun.dylib', 'libkrunfw.5.dylib'], label: 'macOS Apple Silicon' },
   'linux-x64-gnu': { dir: 'linux-x64', os: 'linux', cpu: 'x64', libc: 'glibc', libs: ['libkrun.so', 'libkrunfw.so.5'], label: 'Linux x64 (glibc)' },
   'linux-arm64-gnu': { dir: 'linux-arm64', os: 'linux', cpu: 'arm64', libc: 'glibc', libs: ['libkrun.so', 'libkrunfw.so.5'], label: 'Linux arm64 (glibc)' },
@@ -98,8 +99,9 @@ for (const triple of triples) {
 
   // actions/upload-artifact strips the executable bit; npm preserves modes, so
   // restore it on the boot helper or spawning it fails with EACCES.
-  const helper = join(pkgDir, 'native', 'smol-vmm');
-  if (!existsSync(helper)) fail(`${name}: missing native/smol-vmm`);
+  const helperName = platform.os === 'win32' ? 'smol-vmm.exe' : 'smol-vmm';
+  const helper = join(pkgDir, 'native', helperName);
+  if (!existsSync(helper)) fail(`${name}: missing native/${helperName}`);
   chmodSync(helper, 0o755);
   const rootfs = ['agent-rootfs.tar.zst', 'agent-rootfs.tar']
     .map((file) => join(pkgDir, 'native', file))

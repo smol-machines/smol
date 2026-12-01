@@ -1,0 +1,135 @@
+name: Windows SDK packages
+
+on:
+  workflow_call:
+    inputs:
+      engine_version:
+        type: string
+        required: true
+  pull_request:
+    paths:
+      - '.github/workflows/windows-sdks.yml'
+      - 'scripts/bundle-windows.py'
+      - 'scripts/test/windows-local.*'
+      - 'sdk/node/**'
+      - 'sdk/python/**'
+      - 'sdk/shared/**'
+      - 'sdk/go/**'
+      - 'sdk/rust/**'
+
+permissions:
+  contents: read
+
+jobs:
+  packages:
+    runs-on: windows-2022
+    timeout-minutes: 90
+    concurrency:
+      group: windows-packages-${{ github.ref }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    env:
+      ENGINE_TAG: ${{ inputs.engine_version || 'v1.38.0' }}
+      ENGINE_REPO: ${{ vars.SMOLVM_ENGINE_REPO || 'smol-machines/smolvm' }}
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ env.ENGINE_REPO }}
+          # The preview includes the Windows shutdown fix (smolvm#2519) in
+          # the host bindings. Its guest and helper are unchanged from v1.38.0.
+          # Release builds use the same tag for source and runtime assets.
+          ref: ${{ inputs.engine_version || 'e96f9f71ec57dde92f1a0dec00398ee34474b5c0' }}
+          path: engine
+      - uses: actions/checkout@v4
+        with:
+          path: engine/smol
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: engine/smol/sdk/node -> ../../../../target
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Bundle verified Windows runtime
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          archive="smolvm-${ENGINE_TAG#v}-windows-x86_64.zip"
+          gh release download "$ENGINE_TAG" -R "$ENGINE_REPO" -p "$archive" -p checksums.sha256
+          python -m pip install 'maturin>=1.5,<2' zstandard
+          python engine/smol/scripts/bundle-windows.py "$archive" checksums.sha256 engine runtime
+          mkdir -p engine/smol/sdk/node/native/win32-x64
+          cp -R runtime/. engine/smol/sdk/node/native/win32-x64/
+          cp -R runtime/. engine/smol/sdk/python/python/smol/
+      - name: Build Node addon
+        shell: bash
+        working-directory: engine/smol/sdk/node
+        run: |
+          npm ci
+          npm run build:native -- --target x86_64-pc-windows-msvc
+      - name: Build Python wheel
+        working-directory: engine/smol/sdk/python
+        run: maturin build --release --out dist
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: engine/smol/sdk/go/go.mod
+          cache-dependency-path: engine/smol/sdk/go/go.sum
+      - name: Test Windows Go bundle installer
+        working-directory: engine/smol/sdk/go
+        run: go test -run TestBundle ./...
+      - name: Build Go runtime bundle
+        shell: bash
+        run: |
+          cargo build --release --manifest-path engine/smol/sdk/go/native/Cargo.toml
+          bash engine/smol/sdk/go/scripts/bundle-runtime.sh runtime target/release/smol_go.dll win32-x64 go-runtime
+      - uses: actions/upload-artifact@v4
+        with:
+          name: go-runtime-win32-x64
+          path: go-runtime/*.tar.gz
+          if-no-files-found: error
+      - name: Verify installed packages
+        shell: bash
+        working-directory: engine/smol/sdk/node
+        run: |
+          npm run build:ts
+          cp binding.js binding.d.ts dist/
+          mkdir artifacts
+          cp -r *.node native artifacts/
+          node scripts/prepare-npm-packages.mjs artifacts --only win32-x64-msvc
+          npm pack ./npm-packages/win32-x64-msvc
+          npm pack .
+          mkdir consumer
+          cd consumer
+          npm init -y
+          npm install ../*.tgz --offline
+          cp ../../../scripts/test/windows-local.* .
+          node windows-local.cjs --allow-no-whp
+          python -m pip install ../../python/dist/*.whl
+          python windows-local.py --allow-no-whp
+      - uses: actions/upload-artifact@v4
+        if: github.event_name != 'pull_request'
+        with:
+          name: node-native-x86_64-pc-windows-msvc
+          path: |
+            engine/smol/sdk/node/*.node
+            engine/smol/sdk/node/native/**
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: github.event_name != 'pull_request'
+        with:
+          name: py-wheel-x86_64-pc-windows-msvc
+          path: engine/smol/sdk/python/dist/*.whl
+          if-no-files-found: error
+      - name: Upload installable Windows packages
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64-sdks
+          path: |
+            engine/smol/sdk/node/*.tgz
+            engine/smol/sdk/python/dist/*.whl
+          if-no-files-found: error

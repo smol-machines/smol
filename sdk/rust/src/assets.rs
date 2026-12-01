@@ -64,6 +64,10 @@ impl RuntimeAssets {
     /// helper has to be the binary, not the script.
     pub fn from_install_dir(dir: impl Into<PathBuf>) -> Self {
         let dir = dir.into();
+        #[cfg(windows)]
+        if dir.join("smolvm.exe").is_file() {
+            return Self::new().boot_binary(dir.join("smolvm.exe")).lib_dir(dir);
+        }
         let binary = dir.join("smolvm-bin");
         let boot_binary = if binary.is_file() {
             binary
@@ -89,7 +93,7 @@ impl RuntimeAssets {
         let path = std::env::var_os("PATH")?;
         let wanted = crate::bootstrap::engine_version();
         std::env::split_paths(&path)
-            .map(|dir| dir.join("smolvm"))
+            .map(|dir| dir.join(format!("smolvm{}", std::env::consts::EXE_SUFFIX)))
             .filter(|candidate| candidate.is_file())
             .find(|candidate| {
                 crate::transport::local::engine_version_of(candidate)

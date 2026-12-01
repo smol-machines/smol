@@ -13,6 +13,9 @@
 use std::path::PathBuf;
 
 fn main() {
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        return; // Windows loads the bundled DLLs at runtime.
+    }
     // Run time: relocatable rpaths FIRST. These let a shipped wheel load the
     // dylibs bundled alongside `_native` (smol/_native*.so → smol/libkrun.*),
     // independent of the machine that built it. Harmless during local dev (the

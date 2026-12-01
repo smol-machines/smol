@@ -10,7 +10,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -84,25 +86,28 @@ func serveBundle(t *testing.T, archive []byte, sum string) *atomic.Int32 {
 }
 
 func TestBundleDownloadIsVerifiedExtractedAndCached(t *testing.T) {
-	archive := makeTarGz(t, []tarEntry{
+	entries := []tarEntry{
 		{name: "./" + libraryName(), body: "lib"},
-		{name: "./smol-vmm", body: "helper"},
+		{name: "./" + helperName(), body: "helper"},
 		{name: "./libkrunfw.5.dylib", body: "fw"},
-		{name: "./libkrunfw.dylib", link: "libkrunfw.5.dylib"},
-	})
+	}
+	if runtime.GOOS != "windows" {
+		entries = append(entries, tarEntry{name: "./libkrunfw.dylib", link: "libkrunfw.5.dylib"})
+	}
+	archive := makeTarGz(t, entries)
 	downloads := serveBundle(t, archive, sha(archive))
 
 	dir, err := ensureBundle()
 	if err != nil {
 		t.Fatalf("ensureBundle: %v", err)
 	}
-	if b, err := os.ReadFile(filepath.Join(dir, "smol-vmm")); err != nil || string(b) != "helper" {
+	if b, err := os.ReadFile(filepath.Join(dir, helperName())); err != nil || string(b) != "helper" {
 		t.Fatalf("smol-vmm = %q, %v", b, err)
 	}
-	if info, err := os.Stat(filepath.Join(dir, "smol-vmm")); err != nil || info.Mode().Perm()&0o100 == 0 {
+	if info, err := os.Stat(filepath.Join(dir, helperName())); err != nil || (runtime.GOOS != "windows" && info.Mode().Perm()&0o100 == 0) {
 		t.Fatalf("smol-vmm is not executable: %v %v", info, err)
 	}
-	if target, err := os.Readlink(filepath.Join(dir, "libkrunfw.dylib")); err != nil || target != "libkrunfw.5.dylib" {
+	if target, err := os.Readlink(filepath.Join(dir, "libkrunfw.dylib")); runtime.GOOS != "windows" && (err != nil || target != "libkrunfw.5.dylib") {
 		t.Fatalf("symlink = %q, %v", target, err)
 	}
 	again, err := ensureBundle()
@@ -122,7 +127,7 @@ func TestBundleDownloadIsVerifiedExtractedAndCached(t *testing.T) {
 	if err != nil {
 		t.Fatalf("resolveRuntimeAssets: %v", err)
 	}
-	if assets.library != filepath.Join(dir, libraryName()) || assets.bootBinary != filepath.Join(dir, "smol-vmm") || assets.libDir != dir {
+	if assets.library != filepath.Join(dir, libraryName()) || assets.bootBinary != filepath.Join(dir, helperName()) || assets.libDir != dir {
 		t.Fatalf("assets = %+v", assets)
 	}
 }
@@ -175,15 +180,46 @@ func TestE2EDownloadedBundle(t *testing.T) {
 	if os.Getenv("SMOL_E2E") != "1" || path == "" {
 		t.Skip("set SMOL_E2E=1 and SMOL_E2E_BUNDLE to a bundle tarball")
 	}
-	archive, err := os.ReadFile(path)
-	if err != nil {
+	// Windows keeps a loaded DLL locked until process exit. The parent owns
+	// the cache and server, so it can remove the downloaded DLL after use.
+	if server := os.Getenv("SMOL_E2E_BUNDLE_SERVER"); server != "" {
+		releases = server
+	} else {
+		archive, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		downloads := serveBundle(t, archive, sha(archive))
+		t.Setenv("SMOLMACHINES_RUNTIME_DIR", "")
+		t.Setenv("SMOL_E2E_BUNDLE_SERVER", releases)
+		binary, err := os.Executable()
+		if err != nil {
+			t.Fatal(err)
+		}
+		child := exec.CommandContext(t.Context(), binary, "-test.run=^TestE2EDownloadedBundle$", "-test.v")
+		if output, err := child.CombinedOutput(); err != nil {
+			t.Fatalf("bundle consumer: %v\n%s", err, output)
+		}
+		if downloads.Load() != 1 {
+			t.Fatalf("expected one runtime download, got %d", downloads.Load())
+		}
+		return
+	}
+	requireE2E(t)
+	project := t.TempDir()
+	if err := os.WriteFile(filepath.Join(project, "input"), []byte("host"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	serveBundle(t, archive, sha(archive))
-	t.Setenv("SMOLMACHINES_RUNTIME_DIR", "")
-	m := newE2EMachine(t, MachineConfig{Resources: ResourceSpec{CPUs: 1, MemoryMB: 512}})
-	r, err := m.Exec(t.Context(), []string{"uname", "-s"}, nil)
-	if err != nil || strings.TrimSpace(r.Stdout) != "Linux" {
-		t.Fatalf("uname = %q, %v", r.Stdout, err)
+	m := newE2EMachine(t, MachineConfig{Resources: ResourceSpec{CPUs: 1, MemoryMB: 512},
+		Mounts: []MountSpec{{Source: project, Target: "/project"}}})
+	r, err := m.Exec(t.Context(), []string{"sh", "-ec", "cat /project/input && printf guest >/project/output"}, nil)
+	if err != nil || !r.Success() || r.Stdout != "host" {
+		t.Fatalf("guest output = %+v, %v", r, err)
+	}
+	if data, err := os.ReadFile(filepath.Join(project, "output")); err != nil || string(data) != "guest" {
+		t.Fatalf("guest write = %q, %v", data, err)
+	}
+	if err := m.Delete(t.Context()); err != nil {
+		t.Fatal(err)
 	}
 }

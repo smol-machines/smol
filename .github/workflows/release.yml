@@ -58,6 +58,10 @@ env:
   ENGINE_VERSION: ${{ github.event.inputs.engine_version || github.ref_name }}
 
 jobs:
+  windows-sdks:
+    uses: ./.github/workflows/windows-sdks.yml
+    with:
+      engine_version: ${{ inputs.engine_version || github.ref_name }}
   # ─── Guest agent (musl) + rootfs tarball, per arch (built from the engine) ──
   # The SDKs bundle the rootfs so `npm i` / `pip install` is self-contained; the
   # engine extracts it on first boot via SMOLVM_AGENT_ROOTFS_TAR.
@@ -252,7 +256,7 @@ jobs:
 
   node-publish:
     name: node · publish to npm
-    needs: node-build
+    needs: [node-build, windows-sdks]
     if: ${{ github.event_name == 'push' || inputs.publish }}
     runs-on: ubuntu-latest
     # id-token: write enables npm provenance (now that the repo is public).
@@ -432,7 +436,7 @@ jobs:
   # sdk/go/vX.Y.Z tag cut-release.sh pushes.
   go-release:
     name: go · attach runtime bundles to the release
-    needs: go-build
+    needs: [go-build, windows-sdks]
     if: ${{ github.event_name == 'push' || inputs.publish }}
     runs-on: ubuntu-latest
     permissions:
@@ -651,7 +655,7 @@ jobs:
     # the npm publish: a registry-side refusal there must not hold PyPI back.
     # Each registry skips a version it already has, so re-running the release
     # finishes whichever one failed.
-    needs: [python-wheels, node-build]
+    needs: [python-wheels, node-build, windows-sdks]
     if: ${{ github.event_name == 'push' || inputs.publish }}
     runs-on: ubuntu-latest
     # OIDC trusted publishing: GitHub mints a short-lived token PyPI verifies

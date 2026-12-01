@@ -10,6 +10,7 @@
  *       locatable libkrun everywhere.
  *  Never throws; the cloud target has no host requirements. */
 
+import { PLATFORM_PACKAGES } from './assets';
 import { getNapiMachine } from './native';
 
 /** Why local machines cannot run here. `KVM_UNAVAILABLE` and
@@ -31,7 +32,7 @@ export type LocalAvailability =
     };
 
 /** `${process.platform}-${process.arch}` values with a prebuilt local engine. */
-const SUPPORTED_PLATFORMS = new Set(['darwin-arm64', 'linux-x64', 'linux-arm64']);
+const SUPPORTED_PLATFORMS = new Set(Object.keys(PLATFORM_PACKAGES));
 
 /** Oldest glibc the Linux prebuilt engine runs on. */
 const MIN_GLIBC: readonly [number, number] = [2, 34];
@@ -59,7 +60,7 @@ export function localAvailability(): LocalAvailability {
     return unavailable(
       'UNSUPPORTED_PLATFORM',
       `No prebuilt local engine for ${platformArch} (supported: macOS Apple Silicon, ` +
-        `Linux x64/arm64 with glibc). The cloud target works on any platform.`,
+        `Windows x64, Linux x64/arm64 with glibc). The cloud target works on any platform.`,
     );
   }
   if (process.platform === 'linux') {

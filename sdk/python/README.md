@@ -22,11 +22,14 @@ locally (embedded engine, no server) or against **smol cloud** — the
 backend is chosen via `ConnectOptions` / `SMOL_CLOUD_TOKEN`. Mirrors the
 [Node SDK](../node).
 
-> **Supported platforms** (native *local* transport): macOS **Apple Silicon**, and
+> **Supported platforms** (native *local* transport): macOS **Apple Silicon**,
+> **Windows x64** with Windows Hypervisor Platform, and
 > **Linux x64/arm64 with glibc ≥ 2.28** (RHEL 8+, Debian 10+, Ubuntu 18.10+, Amazon
 > Linux 2023; the wheel is tagged `manylinux_2_28`). The **cloud** transport works
 > anywhere the wheel installs. Not yet published: macOS Intel, and glibc < 2.28
 > (Amazon Linux 2).
+> On Windows, enable Developer Mode or run the first boot from an elevated shell
+> so the guest filesystem can create symbolic links.
 
 ```python
 from smol import Machine, MachineConfig, ResourceSpec
@@ -99,7 +102,9 @@ Calling `Machine.list()` without a target still lists Cloud machines, as before.
 
 ### Keep a local machine across processes
 
-A local machine is tied to the process that starts it. `persistent=True` keeps
+On Windows, use the context manager or call `delete()` explicitly. A VM can
+survive an application crash. On macOS and Linux, a local machine is tied to
+the process that starts it. `persistent=True` keeps
 its record, so another process can `Machine.connect` to it, but the VM itself
 shuts down when the process exits: cleanly, so what it wrote is kept, and
 `connect` boots it again. To keep the VM running after the process exits or
