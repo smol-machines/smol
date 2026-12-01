@@ -23,7 +23,7 @@ use smolvm::embedded::{runtime, ExecCancel, ExecOptions, ForkSourcePolicy};
 use smolvm::error::{AgentErrorKind, Error as SmolvmError};
 
 #[cfg(windows)]
-#[path = "../../shared/windows_host.rs"]
+#[path = "../../rust/src/windows_host.rs"]
 mod windows_host;
 
 #[path = "../../shared/exec_stream_utf8.rs"]
@@ -782,7 +782,7 @@ impl Machine {
         }
         #[cfg(windows)]
         if let Err(err) = crate::windows_host::check_whp() {
-            return unavailable(err);
+            return unavailable(smolvm::Error::HypervisorUnavailable(err));
         }
         if smolvm::agent::find_lib_dir().is_none() {
             return unavailable(SmolvmError::HypervisorUnavailable(

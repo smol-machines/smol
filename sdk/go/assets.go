@@ -49,6 +49,8 @@ func localPlatformSupported() bool {
 // npm platform packages.
 func platformSlug() (string, error) {
 	switch runtime.GOOS + "/" + runtime.GOARCH {
+	case "windows/amd64":
+		return "win32-x64", nil
 	case "darwin/arm64":
 		return "darwin-arm64", nil
 	case "linux/amd64":
@@ -56,11 +58,21 @@ func platformSlug() (string, error) {
 	case "linux/arm64":
 		return "linux-arm64", nil
 	}
-	return "", fmt.Errorf("no local runtime for %s/%s (supported: macOS Apple Silicon, Linux amd64/arm64); "+
+	return "", fmt.Errorf("no local runtime for %s/%s (supported: macOS Apple Silicon, Windows amd64, Linux amd64/arm64); "+
 		"the cloud target works on any platform", runtime.GOOS, runtime.GOARCH)
 }
 
+func helperName() string {
+	if runtime.GOOS == "windows" {
+		return "smol-vmm.exe"
+	}
+	return "smol-vmm"
+}
+
 func libraryName() string {
+	if runtime.GOOS == "windows" {
+		return "smol_go.dll"
+	}
 	if runtime.GOOS == "darwin" {
 		return "libsmol_go.dylib"
 	}
@@ -85,7 +97,7 @@ func resolveRuntimeAssets() (*runtimeAssets, error) {
 	if _, err := os.Stat(a.library); err != nil {
 		return nil, fmt.Errorf("runtime bundle %s has no %s", dir, libraryName())
 	}
-	if helper := filepath.Join(dir, "smol-vmm"); fileExists(helper) {
+	if helper := filepath.Join(dir, helperName()); fileExists(helper) {
 		a.bootBinary = helper
 	}
 	// Shipped zstd-compressed; an older bundle has the plain tar.
@@ -255,7 +267,7 @@ func extract(data []byte, dir string) error {
 				return err
 			}
 		case tar.TypeSymlink:
-			if filepath.IsAbs(h.Linkname) || strings.Contains(h.Linkname, "..") {
+			if !filepath.IsLocal(h.Linkname) || strings.HasPrefix(h.Linkname, "/") || strings.Contains(h.Linkname, "..") {
 				return fmt.Errorf("symlink %q -> %q escapes the bundle", h.Name, h.Linkname)
 			}
 			if err := os.Symlink(h.Linkname, target); err != nil {

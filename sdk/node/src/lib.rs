@@ -16,7 +16,7 @@
 #[path = "errors.rs"]
 pub mod error;
 #[cfg(windows)]
-#[path = "../../shared/windows_host.rs"]
+#[path = "../../rust/src/windows_host.rs"]
 mod windows_host;
 
 #[path = "../../shared/exec_stream_utf8.rs"]

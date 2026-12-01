@@ -14,6 +14,8 @@ on:
       - 'sdk/node/**'
       - 'sdk/python/**'
       - 'sdk/shared/**'
+      - 'sdk/go/**'
+      - 'sdk/rust/**'
 
 permissions:
   contents: read
@@ -72,6 +74,23 @@ jobs:
       - name: Build Python wheel
         working-directory: engine/smol/sdk/python
         run: maturin build --release --out dist
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: engine/smol/sdk/go/go.mod
+          cache-dependency-path: engine/smol/sdk/go/go.sum
+      - name: Test Windows Go bundle installer
+        working-directory: engine/smol/sdk/go
+        run: go test -run TestBundle ./...
+      - name: Build Go runtime bundle
+        shell: bash
+        run: |
+          cargo build --release --manifest-path engine/smol/sdk/go/native/Cargo.toml
+          bash engine/smol/sdk/go/scripts/bundle-runtime.sh runtime target/release/smol_go.dll win32-x64 go-runtime
+      - uses: actions/upload-artifact@v4
+        with:
+          name: go-runtime-win32-x64
+          path: go-runtime/*.tar.gz
+          if-no-files-found: error
       - name: Verify installed packages
         shell: bash
         working-directory: engine/smol/sdk/node

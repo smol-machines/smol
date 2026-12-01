@@ -697,15 +697,14 @@ fn configure_runtime_assets(a: RuntimeAssets) -> CallResult {
         }
         return Ok(Value::Null);
     }
-    for (key, value) in [
-        ("SMOLVM_BOOT_BINARY", &resolved.boot_binary),
-        ("SMOLVM_LIB_DIR", &resolved.lib_dir),
-        ("SMOLVM_AGENT_ROOTFS", &resolved.agent_rootfs),
-        ("SMOLVM_AGENT_ROOTFS_TAR", &resolved.agent_rootfs_tar),
-    ] {
-        if let Some(value) = value {
-            std::env::set_var(key, value);
-        }
+    smolvm::embedded::bundle::set_bundle(smolvm::embedded::bundle::Bundle {
+        boot_binary: resolved.boot_binary.clone(),
+        lib_dir: resolved.lib_dir.clone(),
+        agent_rootfs_tar: resolved.agent_rootfs_tar.clone(),
+    })
+    .map_err(|_| CallError::config("the engine already has different runtime assets"))?;
+    if let Some(rootfs) = &resolved.agent_rootfs {
+        std::env::set_var("SMOLVM_AGENT_ROOTFS", rootfs);
     }
     *configured = Some(resolved);
     Ok(Value::Null)
@@ -722,6 +721,7 @@ fn check_host() -> Value {
     if let Err(e) = smolvm::platform::linux::check_kvm_available() {
         return unavailable(e);
     }
+    #[cfg(not(windows))]
     match smolvm::vm::backend::LibkrunBackend::new() {
         Ok(backend) if smolvm::vm::VmBackend::is_available(&backend) => {
             json!({ "available": true })
@@ -730,6 +730,18 @@ fn check_host() -> Value {
             "libkrun was not found; reinstall the SDK or set SMOLVM_LIB_DIR".into(),
         )),
         Err(e) => unavailable(e),
+    }
+    #[cfg(windows)]
+    {
+        if let Err(reason) = crate::windows_host::check_whp() {
+            return unavailable(smolvm::Error::HypervisorUnavailable(reason));
+        }
+        if smolvm::agent::find_lib_dir().is_none() {
+            return unavailable(smolvm::Error::HypervisorUnavailable(
+                "libkrun was not found; reinstall the SDK or set SMOLVM_LIB_DIR".into(),
+            ));
+        }
+        json!({ "available": true })
     }
 }
 

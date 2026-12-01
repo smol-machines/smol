@@ -436,7 +436,7 @@ jobs:
   # sdk/go/vX.Y.Z tag cut-release.sh pushes.
   go-release:
     name: go · attach runtime bundles to the release
-    needs: go-build
+    needs: [go-build, windows-sdks]
     if: ${{ github.event_name == 'push' || inputs.publish }}
     runs-on: ubuntu-latest
     permissions:

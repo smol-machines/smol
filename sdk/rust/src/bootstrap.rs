@@ -9,6 +9,7 @@
 //! machines never touch any of this.
 
 use std::path::{Path, PathBuf};
+#[cfg(any(not(windows), test))]
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
@@ -57,6 +58,7 @@ pub(crate) fn is_compatible_engine(installed: &str, wanted: &str) -> bool {
 /// The release artifact name for the host, or an error naming the platform.
 pub(crate) fn platform_slug() -> Result<&'static str> {
     Ok(match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("windows", "x86_64") => "windows-x86_64",
         ("macos", "aarch64") => "darwin-arm64",
         ("linux", "aarch64") => "linux-arm64",
         ("linux", "x86_64") => "linux-x86_64",
@@ -77,6 +79,9 @@ pub(crate) fn cache_root() -> Result<PathBuf> {
     if let Some(dir) = std::env::var_os("SMOLMACHINES_CACHE_DIR") {
         return Ok(PathBuf::from(dir));
     }
+    #[cfg(windows)]
+    let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
+    #[cfg(not(windows))]
     let base = std::env::var_os("XDG_CACHE_HOME")
         .map(PathBuf::from)
         .or_else(|| {
@@ -88,13 +93,13 @@ pub(crate) fn cache_root() -> Result<PathBuf> {
                     home.join(".cache")
                 }
             })
-        })
-        .ok_or_else(|| {
-            Error::new(
-                ErrorKind::Config,
-                "no home directory to cache an engine in; set SMOLMACHINES_CACHE_DIR",
-            )
-        })?;
+        });
+    let base = base.ok_or_else(|| {
+        Error::new(
+            ErrorKind::Config,
+            "no home directory to cache an engine in; set SMOLMACHINES_CACHE_DIR",
+        )
+    })?;
     Ok(base.join("smolmachines"))
 }
 
@@ -108,7 +113,7 @@ pub fn ensure_engine() -> Result<PathBuf> {
     let dir_name = format!("smolvm-{version}-{slug}");
     let root = cache_root()?;
     let extracted = root.join(&dir_name);
-    let binary = extracted.join("smolvm");
+    let binary = extracted.join(format!("smolvm{}", std::env::consts::EXE_SUFFIX));
     if binary.is_file() {
         return Ok(binary);
     }
@@ -132,9 +137,13 @@ pub fn ensure_engine() -> Result<PathBuf> {
         ));
     }
 
-    let archive = format!("{dir_name}.tar.gz");
+    let extension = if cfg!(windows) { "zip" } else { "tar.gz" };
+    let archive = format!("{dir_name}.{extension}");
     let bytes = fetch(&format!("{RELEASES}/v{version}/{archive}"))?;
     verify(&version, &archive, &bytes)?;
+    #[cfg(windows)]
+    extract_zip(&bytes, &root, &dir_name)?;
+    #[cfg(not(windows))]
     extract(&bytes, &root)?;
 
     if !binary.is_file() {
@@ -198,6 +207,7 @@ fn verify(version: &str, archive: &str, bytes: &[u8]) -> Result<()> {
 
 /// Unpack into the cache through a temporary directory, so a failed or
 /// concurrent fetch never leaves a half-written engine behind.
+#[cfg(any(not(windows), test))]
 fn extract(bytes: &[u8], root: &Path) -> Result<()> {
     std::fs::create_dir_all(root).map_err(|e| {
         Error::new(
@@ -240,6 +250,39 @@ fn extract(bytes: &[u8], root: &Path) -> Result<()> {
     Ok(())
 }
 
+#[cfg(windows)]
+fn extract_zip(bytes: &[u8], root: &Path, directory: &str) -> Result<()> {
+    let storage =
+        |e: std::io::Error| Error::new(ErrorKind::Storage, format!("unpack Windows engine: {e}"));
+    std::fs::create_dir_all(root).map_err(storage)?;
+    let staging = tempfile::tempdir_in(root).map_err(storage)?;
+    let mut archive =
+        zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(|e| storage(e.into()))?;
+    let bundle = staging.path().join(directory);
+    std::fs::create_dir(&bundle).map_err(storage)?;
+    // The Windows release is flat. Extract only the files the engine consumes.
+    for name in [
+        "smolvm.exe",
+        "krun.dll",
+        "libkrunfw.dll",
+        "agent-rootfs.tar.gz",
+        "storage-template.ext4",
+        "overlay-template.ext4",
+    ] {
+        let mut entry = archive
+            .by_name(&format!("{directory}/{name}"))
+            .map_err(|e| storage(e.into()))?;
+        let mut dest = std::fs::File::create(bundle.join(name)).map_err(storage)?;
+        std::io::copy(&mut entry, &mut dest).map_err(storage)?;
+    }
+    let target = root.join(directory);
+    match std::fs::rename(bundle, &target) {
+        Ok(()) => Ok(()),
+        Err(_) if target.join("smolvm.exe").is_file() => Ok(()),
+        Err(e) => Err(storage(e)),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -270,10 +313,16 @@ mod tests {
         let platform = (std::env::consts::OS, std::env::consts::ARCH);
         if matches!(
             platform,
-            ("macos", "aarch64") | ("linux", "aarch64" | "x86_64")
+            ("windows", "x86_64") | ("macos", "aarch64") | ("linux", "aarch64" | "x86_64")
         ) {
             let slug = platform_slug().expect("this platform has a release");
-            assert!(["darwin-arm64", "linux-arm64", "linux-x86_64"].contains(&slug));
+            assert!([
+                "windows-x86_64",
+                "darwin-arm64",
+                "linux-arm64",
+                "linux-x86_64"
+            ]
+            .contains(&slug));
         } else {
             let error = platform_slug().unwrap_err();
             assert_eq!(error.kind(), ErrorKind::NotSupported);

@@ -32,8 +32,7 @@ m, err := smol.Create(ctx, smol.MachineConfig{Image: "alpine:3.20"},
 go get github.com/smol-machines/smol/sdk/go
 ```
 
-Requires Go 1.25 or newer. Local machines need macOS on Apple Silicon, or
-Linux x86_64/arm64 with KVM and glibc 2.34 or newer. The cloud target works on
+Requires Go 1.25 or newer. Local machines support Apple Silicon Macs, Linux x86_64/arm64 with KVM and glibc 2.34+, and Windows x64 with Windows Hypervisor Platform enabled. On Windows, enable Developer Mode or run the first boot as administrator so the guest filesystem can create symbolic links. The cloud target works on
 any platform Go builds for.
 
 The package needs no cgo: it loads the engine with
@@ -44,14 +43,14 @@ cross-compiles work.
 
 A Go module cannot carry per-platform binaries, so on first local use the SDK
 downloads the runtime released with its version: the engine library, a
-code-signed boot helper, the `libkrun` hypervisor libraries and the guest
-rootfs (about 50 MB). It checks the download against the release's
+boot helper, the `libkrun` hypervisor libraries and the guest
+rootfs. It checks the download against the release's
 `go-runtime-checksums.sha256` and caches it, so later runs start offline. This
 is the same runtime the npm and PyPI packages ship.
 
 | Variable | Effect |
 |----------|--------|
-| `SMOLMACHINES_CACHE_DIR` | Cache location (default `~/Library/Caches/smolmachines` or `~/.cache/smolmachines`), shared with the Rust SDK. |
+| `SMOLMACHINES_CACHE_DIR` | Cache location (default `~/Library/Caches/smolmachines` on macOS, `%LOCALAPPDATA%\smolmachines` on Windows, or `~/.cache/smolmachines` on Linux), shared with the Rust SDK. |
 | `SMOLMACHINES_NO_DOWNLOAD=1` | Fail instead of downloading, for hosts that may not reach the network at run time. |
 | `SMOLMACHINES_RUNTIME_DIR` | Use an unpacked runtime bundle instead, for air-gapped hosts and local builds. |
 

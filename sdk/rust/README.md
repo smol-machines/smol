@@ -6,9 +6,7 @@ Locally the SDK drives the installed engine: the one inside the `smol` CLI, or a
 `smolvm` binary. Mirrors the [Node SDK](../node) and
 [Python SDK](../python), which wrap the same engine through NAPI and pyo3.
 
-> **Supported platforms** (local target): macOS on Apple Silicon, and Linux
-> x64/arm64 with glibc ≥ 2.34, with a hypervisor — KVM on Linux, the Hypervisor
-> framework on macOS. The **cloud** target works anywhere the crate builds.
+> **Local machines** support Apple Silicon Macs, Linux x64/arm64 with KVM and glibc 2.34+, and Windows x64 with Windows Hypervisor Platform enabled. On Windows, enable Developer Mode or run the first boot as administrator to allow guest filesystem symlinks. The cloud target works anywhere the crate builds.
 
 ```rust
 use smolmachines::{Machine, Port};
@@ -208,7 +206,7 @@ so it builds anywhere Rust does.
 engine, and finds one in this order: `SMOLVM`; the engine inside an installed
 `smol` CLI (on `PATH`, `~/.smol`, `~/.local/bin`) whose version matches this
 crate; an installed `smolvm` of that version; and failing those it fetches the
-matching engine release once and caches it (~37 MiB, checksum-verified against
+matching engine release once and caches it (checksum-verified against
 the release's published `checksums.sha256`). Nothing is downloaded unless you
 actually ask for a local machine, and the engine is pinned to this crate's own
 version so the two cannot drift.
@@ -367,7 +365,7 @@ SDK first checks that the control plane applies the user, and returns
 `NotSupported` before running anything if it would not.
 
 `smolmachines::local_availability()` says whether this host can run local
-machines at all (a supported platform, a usable `/dev/kvm` or
+machines at all (a supported platform, a usable `/dev/kvm`, Windows Hypervisor Platform, or
 Hypervisor.framework) without booting or downloading anything.
 
 ## Mounts

@@ -188,7 +188,7 @@ impl NapiMachine {
         }
         #[cfg(windows)]
         if let Err(err) = crate::windows_host::check_whp() {
-            return unavailable(err);
+            return unavailable(smolvm::Error::HypervisorUnavailable(err));
         }
         if smolvm::agent::find_lib_dir().is_none() {
             return unavailable(smolvm::Error::HypervisorUnavailable(

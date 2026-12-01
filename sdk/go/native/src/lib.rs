@@ -13,6 +13,10 @@
 //! the same codes smol-node and smol-py raise, so the Go `*smol.Error` matches
 //! the other SDKs code for code.
 
+#[cfg(windows)]
+#[path = "../../../rust/src/windows_host.rs"]
+mod windows_host;
+
 mod ops;
 
 use std::ffi::{c_char, CStr, CString};

@@ -936,7 +936,7 @@ func restoreLocal(ctx context.Context, checkpoint, name string, c ConnectOptions
 func localAvailability() LocalAvailability {
 	if !localPlatformSupported() {
 		return LocalAvailability{Code: "UNSUPPORTED_PLATFORM", Reason: fmt.Sprintf(
-			"No prebuilt local engine for %s/%s (supported: macOS Apple Silicon, Linux amd64/arm64 with glibc). "+
+			"No prebuilt local engine for %s/%s (supported: macOS Apple Silicon, Windows amd64, Linux amd64/arm64 with glibc). "+
 				"The cloud target works on any platform.", runtime.GOOS, runtime.GOARCH)}
 	}
 	if err := loadNative(); err != nil {

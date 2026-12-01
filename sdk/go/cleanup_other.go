@@ -2,5 +2,5 @@
 
 package smol
 
-// Local machines run only on unix hosts, so there is nothing to clean up.
+// On these hosts callers explicitly stop or delete the machines they own.
 func installSignalCleanup() {}
