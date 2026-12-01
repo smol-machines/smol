@@ -52,4 +52,4 @@ serde_json = "1"
 [target.'cfg(windows)'.dependencies]
 libloading = "0.8"
 windows-sys = { version = "0.60", features = ["Win32_System_Hypervisor"] }
-zip = { version = "3", default-features = false, features = ["deflate-flate2"] }
+zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
