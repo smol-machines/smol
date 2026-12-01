@@ -132,15 +132,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "330a5ed07fa54e4702c9d6c4174f74427fc0ef6e214bbd677ae50a5099946470"
 
 [[package]]
-name = "arbitrary"
-version = "1.4.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c3d036a3c4ab069c7b410a2ce876bd74808d2d0888a82667669f8e783a898bf1"
-dependencies = [
- "derive_arbitrary",
-]
-
-[[package]]
 name = "arc-swap"
 version = "1.9.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1016,17 +1007,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7cd812cc2bc1d69d4764bd80df88b4317eaef9e773c75226407d9bc0876b211c"
 dependencies = [
  "powerfmt",
-]
-
-[[package]]
-name = "derive_arbitrary"
-version = "1.4.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1e567bd82dcff979e4b03460c307b3cdc9e96fde3d73bed1496d2bc75d9dd62a"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.117",
 ]
 
 [[package]]
@@ -3452,15 +3432,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b39cdef0fa800fc44525c84ccb54a029961a8215f9619753635a9c0d2538d46d"
 
 [[package]]
-name = "ruzstd"
-version = "0.9.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "69e4ce4a039f42bf25920b95667e4d789e98749ab11bbb8d2c2936f788421bb5"
-dependencies = [
- "twox-hash",
-]
-
-[[package]]
 name = "ryu"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3867,7 +3838,7 @@ dependencies = [
 
 [[package]]
 name = "smolfile"
-version = "1.37.0"
+version = "1.37.2"
 dependencies = [
  "serde",
  "smolvm-protocol",
@@ -3898,12 +3869,12 @@ dependencies = [
  "tokio-tungstenite",
  "webpki-roots 1.0.10",
  "windows-sys 0.60.2",
- "zip 3.0.0",
+ "zip",
 ]
 
 [[package]]
 name = "smolvm"
-version = "1.37.0"
+version = "1.37.2"
 dependencies = [
  "anyhow",
  "async-stream",
@@ -3983,7 +3954,7 @@ dependencies = [
 
 [[package]]
 name = "smolvm-checkpoint"
-version = "1.37.0"
+version = "1.37.2"
 dependencies = [
  "hex",
  "libc",
@@ -3999,10 +3970,11 @@ dependencies = [
 
 [[package]]
 name = "smolvm-credentials"
-version = "1.37.0"
+version = "1.37.2"
 dependencies = [
  "aho-corasick",
  "anyhow",
+ "base64 0.22.1",
  "bytes",
  "flate2",
  "futures-util",
@@ -4025,7 +3997,7 @@ dependencies = [
 
 [[package]]
 name = "smolvm-cuda"
-version = "1.37.0"
+version = "1.37.2"
 dependencies = [
  "getrandom 0.3.4",
  "libc",
@@ -4034,7 +4006,7 @@ dependencies = [
 
 [[package]]
 name = "smolvm-network"
-version = "1.37.0"
+version = "1.37.2"
 dependencies = [
  "crossbeam-queue",
  "getrandom 0.3.4",
@@ -4051,18 +4023,18 @@ dependencies = [
 
 [[package]]
 name = "smolvm-oci-layer"
-version = "1.37.0"
+version = "1.37.2"
 dependencies = [
  "flate2",
  "libc",
- "ruzstd",
  "smolvm-tar",
  "tracing",
+ "zstd",
 ]
 
 [[package]]
 name = "smolvm-pack"
-version = "1.37.0"
+version = "1.37.2"
 dependencies = [
  "crc32fast",
  "libc",
@@ -4082,14 +4054,14 @@ dependencies = [
 
 [[package]]
 name = "smolvm-paths"
-version = "1.37.0"
+version = "1.37.2"
 dependencies = [
  "dirs",
 ]
 
 [[package]]
 name = "smolvm-protocol"
-version = "1.37.0"
+version = "1.37.2"
 dependencies = [
  "base64 0.22.1",
  "serde",
@@ -4099,7 +4071,7 @@ dependencies = [
 
 [[package]]
 name = "smolvm-registry"
-version = "1.37.0"
+version = "1.37.2"
 dependencies = [
  "bytes",
  "filetime",
@@ -4722,12 +4694,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "twox-hash"
-version = "2.1.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "86a801b3cea342a06d468c8710662aa29e5e05e4f5c0d62f00bbb7f2ad7941c2"
-
-[[package]]
 name = "typed-path"
 version = "0.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4859,7 +4825,7 @@ dependencies = [
  "url",
  "utoipa",
  "utoipa-swagger-ui-vendored",
- "zip 9.3.0",
+ "zip",
 ]
 
 [[package]]
@@ -5788,19 +5754,6 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.117",
-]
-
-[[package]]
-name = "zip"
-version = "3.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "12598812502ed0105f607f941c386f43d441e00148fce9dec3ca5ffb0bde9308"
-dependencies = [
- "arbitrary",
- "crc32fast",
- "flate2",
- "indexmap",
- "memchr",
 ]
 
 [[package]]
