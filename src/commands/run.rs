@@ -79,6 +79,11 @@ pub struct RunCmd {
     /// Vulkan). No CUDA toolkit needed in the image.
     #[arg(long)]
     pub cuda: bool,
+
+    /// Leave /workspace to the image: bind no storage-disk workspace there and
+    /// make no /workspace link, for a tool that manages /workspace itself.
+    #[arg(long)]
+    pub no_workspace: bool,
 }
 
 impl RunCmd {
@@ -125,6 +130,7 @@ impl RunCmd {
                     .unwrap_or_default()
             );
         }
+        super::common::refuse_named_volumes(&host_volume_specs, "run")?;
         let mounts = HostMount::parse(&host_volume_specs)?;
         // Virtiofs binding form the agent uses to bind each mount into the
         // container: (tag, guest_target, read_only). The tag is `smolvm{i}` and
@@ -153,6 +159,7 @@ impl RunCmd {
             gpu_vram_mib: self.gpu_vram,
             cuda: self.cuda,
             disk_durability: self.disk_durability.unwrap_or_default(),
+            no_workspace: self.no_workspace,
             ..Default::default()
         };
 

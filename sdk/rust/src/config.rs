@@ -254,6 +254,9 @@ pub struct Resources {
     pub network_backend: Option<NetworkBackend>,
     /// Whether a guest flush waits for the host's disk.
     pub disk_durability: Option<DiskDurability>,
+    /// Leave `/workspace` to the image: no storage-disk workspace is bound
+    /// there and no `/workspace` link is made.
+    pub no_workspace: Option<bool>,
 }
 
 /// Everything needed to create a machine.
@@ -411,6 +414,9 @@ impl MachineConfig {
         if let Some(durability) = self.resources.disk_durability {
             args.push("--disk-durability".into());
             args.push(durability.as_str().into());
+        }
+        if self.resources.no_workspace.unwrap_or(false) {
+            args.push("--no-workspace".into());
         }
         if self.resources.gpu.unwrap_or(false) {
             args.push("--gpu".into());
@@ -688,6 +694,9 @@ impl MachineConfig {
             labels: self.labels.into_iter().collect(),
             credentials: self.credentials.into_iter().map(|c| c.name).collect(),
             cache_disk: self.cache_disk,
+            // Only sent when asked for: a control plane without workspace-less
+            // create ignores the field.
+            no_workspace: self.resources.no_workspace.filter(|on| *on),
         })
     }
 }
@@ -850,6 +859,15 @@ impl MachineBuilder {
     /// Choose whether a guest flush waits for the host's disk. Local and cloud.
     pub fn disk_durability(mut self, durability: DiskDurability) -> Self {
         self.config.resources.disk_durability = Some(durability);
+        self
+    }
+
+    /// Leave `/workspace` to the image: no storage-disk workspace is bound
+    /// there and no `/workspace` link is made, for a tool that manages
+    /// `/workspace` itself. Local and cloud (cloud needs a control plane with
+    /// workspace-less create).
+    pub fn no_workspace(mut self, on: bool) -> Self {
+        self.config.resources.no_workspace = Some(on);
         self
     }
 
@@ -1247,6 +1265,33 @@ mod tests {
         assert!(!args.join(" ").contains("--disk-durability"));
         let body = serde_json::to_value(plain().into_cloud_request().unwrap()).unwrap();
         assert!(body["resources"].get("diskDurability").is_none(), "{body}");
+    }
+
+    #[test]
+    fn no_workspace_reaches_the_engine_flag_and_the_cloud_request() {
+        let bare = || {
+            crate::Machine::builder("m")
+                .image("alpine")
+                .no_workspace(true)
+                .build()
+        };
+        let (args, _) = bare().into_local_args().unwrap();
+        assert!(args.join(" ").contains("--no-workspace"));
+        let body = serde_json::to_value(bare().into_cloud_request().unwrap()).unwrap();
+        assert_eq!(body["noWorkspace"], true, "{body}");
+
+        // Off or unset sends nothing, so an older control plane sees no new field.
+        for builder in [
+            crate::Machine::builder("m").image("alpine"),
+            crate::Machine::builder("m")
+                .image("alpine")
+                .no_workspace(false),
+        ] {
+            let (args, _) = builder.clone().build().into_local_args().unwrap();
+            assert!(!args.join(" ").contains("--no-workspace"));
+            let body = serde_json::to_value(builder.build().into_cloud_request().unwrap()).unwrap();
+            assert!(body.get("noWorkspace").is_none(), "{body}");
+        }
     }
 
     #[test]

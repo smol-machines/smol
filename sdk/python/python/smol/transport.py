@@ -564,6 +564,8 @@ def _native_config(name: str, config: MachineConfig) -> dict:
                 res["disk_durability"] = r.disk_durability
             if r.cuda is not None:
                 res["cuda"] = r.cuda
+            if r.no_workspace is not None:
+                res["no_workspace"] = r.no_workspace
         cfg["resources"] = res
     return cfg
 
@@ -2908,6 +2910,7 @@ def make_transport(config: MachineConfig, conn: Optional[ConnectOptions] = None)
             "source": {"type": "image", "reference": config.image},
             "resources": resources,
             "autoStopSeconds": config.auto_stop_seconds,
+            **({"noWorkspace": True} if r and r.no_workspace else {}),
             "ttlSeconds": config.ttl_seconds,
             # Forkable is a CREATE-time property: the control plane persists it and
             # the fork endpoint checks the stored flag, so it MUST be sent here.

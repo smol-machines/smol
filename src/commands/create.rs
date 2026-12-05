@@ -105,6 +105,11 @@ pub struct CreateCmd {
     #[arg(long)]
     pub ssh_agent: bool,
 
+    /// Leave /workspace to the image: bind no storage-disk workspace there and
+    /// make no /workspace link, for a tool that manages /workspace itself.
+    #[arg(long)]
+    pub no_workspace: bool,
+
     /// Command to run once, on the machine's first start (repeatable)
     #[arg(long = "init", value_name = "COMMAND")]
     pub init: Vec<String>,
@@ -193,6 +198,7 @@ impl CreateCmd {
             net_backend,
             disk_durability,
             ssh_agent,
+            no_workspace,
             init,
             env,
             workdir,
@@ -253,6 +259,7 @@ impl CreateCmd {
             ("--net", net),
             ("--outbound-localhost-only", outbound_localhost_only),
             ("--ssh-agent", ssh_agent),
+            ("--no-workspace", no_workspace),
         ] {
             if on {
                 args.push(flag.to_string());

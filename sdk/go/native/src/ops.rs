@@ -312,6 +312,7 @@ struct ResourcesConfig {
     cuda: Option<bool>,
     network_backend: Option<String>,
     disk_durability: Option<String>,
+    no_workspace: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -580,6 +581,7 @@ fn vm_resources(r: &ResourcesConfig) -> Result<VmResources, CallError> {
         gpu: r.gpu.unwrap_or(false),
         gpu_vram_mib: r.gpu_vram_mib,
         cuda: r.cuda.unwrap_or(false),
+        no_workspace: r.no_workspace.unwrap_or(false),
         ..Default::default()
     })
 }

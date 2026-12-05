@@ -65,6 +65,12 @@ class ResourceSpec:
     """Run the guest's unmodified CUDA/PyTorch code on the host's NVIDIA GPU by
     remoting CUDA Driver-API calls to the host over vsock (distinct from ``gpu``,
     which is Vulkan; no CUDA toolkit needed in the image). Local target only."""
+    no_workspace: Optional[bool] = None
+    """Leave ``/workspace`` to the image: no storage-disk workspace is bound
+    there and no ``/workspace`` link is made, for a tool that manages
+    ``/workspace`` itself (syncs a folder into it or mounts its own disk there).
+    Local and cloud targets (cloud needs a control plane with workspace-less
+    create). Default: False."""
 
 
 @dataclass

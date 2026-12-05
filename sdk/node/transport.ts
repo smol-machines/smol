@@ -497,6 +497,7 @@ export function toNativeConfig(
             gpuVramMib: config.resources?.gpuVramMib,
             diskDurability: config.resources?.diskDurability,
             cuda: config.resources?.cuda,
+            noWorkspace: config.resources?.noWorkspace,
             networkBackend: config.resources?.networkBackend,
           }
         : undefined,
@@ -2756,8 +2757,10 @@ export async function makeTransport(
     // resources, network {mode}, autoStopSeconds, ttlSeconds. Optional numeric
     // fields are omitted when unset so the server applies its own defaults
     // (exactOptionalPropertyTypes forbids passing `undefined` explicitly).
-    const createBody: CreateMachineRequest = {
+    // `noWorkspace` is newer than the generated control-plane schema.
+    const createBody: CreateMachineRequest & { noWorkspace?: boolean } = {
       name: config.name ?? null,
+      ...(config.resources?.noWorkspace ? { noWorkspace: true } : {}),
       ...(config.labels && Object.keys(config.labels).length ? { labels: config.labels } : {}),
       source: { type: "image", reference: config.image },
       resources: {

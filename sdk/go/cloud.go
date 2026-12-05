@@ -1630,6 +1630,9 @@ func createCloud(ctx context.Context, cfg MachineConfig, c ConnectOptions) (tran
 	if cfg.Name != "" {
 		body["name"] = cfg.Name
 	}
+	if cfg.Resources.NoWorkspace {
+		body["noWorkspace"] = true
+	}
 	if len(cfg.Resources.AllowCIDRs) > 0 || len(cfg.Resources.AllowHosts) > 0 {
 		cidrs, hosts := cfg.Resources.AllowCIDRs, cfg.Resources.AllowHosts
 		if cidrs == nil {

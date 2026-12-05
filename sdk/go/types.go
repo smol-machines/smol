@@ -82,6 +82,11 @@ type ResourceSpec struct {
 	// DiskDurability is DiskDurabilityFull (the default when empty) or
 	// DiskDurabilityDeferred. Local and cloud.
 	DiskDurability DiskDurability
+	// NoWorkspace leaves /workspace to the image: no storage-disk workspace is
+	// bound there and no /workspace link is made, for a tool that manages
+	// /workspace itself. Local and cloud (cloud needs a control plane with
+	// workspace-less create).
+	NoWorkspace bool
 }
 
 // DiskDurability picks whether a guest flush waits for the host's disk.

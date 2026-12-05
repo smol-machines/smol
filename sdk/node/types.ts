@@ -58,6 +58,14 @@ export interface ResourceSpec {
    * backend. Local target only. Default: false.
    */
   cuda?: boolean;
+  /**
+   * Leave `/workspace` to the image: no storage-disk workspace is bound there
+   * and no `/workspace` link is made, for a tool that manages `/workspace`
+   * itself (syncs a folder into it or mounts its own disk there). Local and
+   * cloud targets (cloud needs a control plane with workspace-less create).
+   * Default: false.
+   */
+  noWorkspace?: boolean;
   /** Network backend: `"tsi"` (outbound-only; the default for plain network
    *  access) or `"virtio-net"` (the default when a port, allow list or
    *  credential needs it). Choose `"virtio-net"` for a machine you will

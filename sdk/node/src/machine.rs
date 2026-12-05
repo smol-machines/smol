@@ -1077,6 +1077,7 @@ fn create_spec(
         gpu_vram_mib,
         disk_durability,
         cuda,
+        no_workspace,
         network_backend,
     } = resources;
     let (credentials, credential_values) = credential_policy(credentials.unwrap_or_default());
@@ -1094,6 +1095,7 @@ fn create_spec(
         storage_gb: storage_gib.and(parsed.storage_gib),
         overlay_gb: overlay_gib.and(parsed.overlay_gib),
         disk_durability: disk_durability.and(Some(parsed.disk_durability)),
+        no_workspace: no_workspace.unwrap_or(false),
         mounts,
         remote_volumes,
         net: network.unwrap_or(false),
