@@ -196,6 +196,11 @@ export interface VmResourcesConfig {
    */
   cuda?: boolean
   /**
+   * Leave `/workspace` to the image: no storage-disk workspace is bound
+   * there and no `/workspace` link is made (default: false).
+   */
+  noWorkspace?: boolean
+  /**
    * Network backend: `"tsi"` (outbound-only, the default for plain network
    * access) or `"virtio-net"`. A machine that will be checkpointed and have
    * its egress policy changed later needs virtio-net, since the policy is

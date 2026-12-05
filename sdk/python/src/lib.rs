@@ -599,6 +599,11 @@ fn create_spec_from_config(
                     spec.cuda = v.extract()?;
                 }
             }
+            if let Some(v) = rd.get_item("no_workspace")? {
+                if !v.is_none() {
+                    spec.no_workspace = v.extract()?;
+                }
+            }
         }
     }
     // Map the Python `mounts` list (dicts of {source, target, read_only, staged})

@@ -264,6 +264,9 @@ pub struct VmResourcesConfig {
     /// remoting CUDA calls over vsock (distinct from `gpu`, which is Vulkan; no
     /// CUDA toolkit needed in the image). Local target only (default: false).
     pub cuda: Option<bool>,
+    /// Leave `/workspace` to the image: no storage-disk workspace is bound
+    /// there and no `/workspace` link is made (default: false).
+    pub no_workspace: Option<bool>,
     /// Network backend: `"tsi"` (outbound-only, the default for plain network
     /// access) or `"virtio-net"`. A machine that will be checkpointed and have
     /// its egress policy changed later needs virtio-net, since the policy is
@@ -493,6 +496,7 @@ impl VmResourcesConfig {
             gpu: self.gpu.unwrap_or(false),
             gpu_vram_mib: self.gpu_vram_mib,
             cuda: self.cuda.unwrap_or(false),
+            no_workspace: self.no_workspace.unwrap_or(false),
             ..Default::default()
         })
     }

@@ -107,6 +107,7 @@ impl UpCmd {
             Some(dir) if !dir.as_os_str().is_empty() => dir.to_path_buf(),
             _ => PathBuf::from("."),
         };
+        super::common::refuse_named_volumes(&host_volume_specs, "up")?;
         let vetted =
             super::smolfile_mounts::vet(&host_volume_specs, &project_dir, &self.allow_mount)?;
         super::smolfile_mounts::confirm(&smolfile_path, &vetted, self.yes)?;

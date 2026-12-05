@@ -915,3 +915,45 @@ mod name_validation_tests {
         }
     }
 }
+
+/// Refuse `-v NAME:/path` named volumes on the commands that do not mount them
+/// yet. The bundled engine reads a bare name before a colon as a volume kept in
+/// an object store, not as a directory, so passing one on to the host-directory
+/// parse would mount the wrong thing or fail with a confusing error.
+pub fn refuse_named_volumes(specs: &[String], command: &str) -> anyhow::Result<()> {
+    let (_, named) = smolvm::volume_spec::split_specs(specs)?;
+    if let Some((name, target, _)) = named.first() {
+        anyhow::bail!(
+            "`smol {command}` does not mount named volumes yet (`-v {name}:{target}`); \
+             for a host directory write its path (`-v ./{name}:{target}`), or create a \
+             machine with the volume: smol create --image <IMAGE> -v {name}:{target}"
+        );
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod named_volume_tests {
+    use super::refuse_named_volumes;
+
+    #[test]
+    fn a_bare_name_is_refused_and_paths_pass() {
+        let spec = |s: &str| vec![s.to_string()];
+        // Refused everywhere; off Linux the engine refuses the name itself first.
+        let err = refuse_named_volumes(&spec("smol-no-such-volume-dir:/data"), "run").unwrap_err();
+        if cfg!(target_os = "linux") {
+            assert!(
+                err.to_string().contains("./smol-no-such-volume-dir:/data"),
+                "{err}"
+            );
+        }
+        for ok in [
+            "/tmp:/data",
+            "./smol-no-such-volume-dir:/data",
+            "/tmp:/data:ro",
+        ] {
+            refuse_named_volumes(&spec(ok), "run").unwrap();
+        }
+        refuse_named_volumes(&[], "run").unwrap();
+    }
+}

@@ -740,6 +740,7 @@ type nativeResources struct {
 	CUDA           bool     `json:"cuda,omitempty"`
 	NetworkBackend string   `json:"network_backend,omitempty"`
 	DiskDurability string   `json:"disk_durability,omitempty"`
+	NoWorkspace    bool     `json:"no_workspace,omitempty"`
 }
 
 type nativeMachineConfig struct {
@@ -807,6 +808,7 @@ func toNativeConfig(name string, cfg MachineConfig) nativeMachineConfig {
 			CUDA:           r.CUDA,
 			NetworkBackend: string(r.NetworkBackend),
 			DiskDurability: string(r.DiskDurability),
+			NoWorkspace:    r.NoWorkspace,
 		},
 		// A machine meant to outlive this process has to outlive its record too.
 		Persistent:  cfg.Persistent || cfg.Detach,

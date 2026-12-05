@@ -236,6 +236,9 @@ pub struct CreateMachine {
     /// The cache disk the machine starts from.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cache_disk: Option<MachineCacheDisk>,
+    /// Leave `/workspace` to the image: no storage-disk workspace there.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub no_workspace: Option<bool>,
 }
 
 /// Which cache disk a machine starts from.

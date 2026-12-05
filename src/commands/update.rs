@@ -140,6 +140,7 @@ impl UpdateCmd {
         // `s3://` source as a missing directory.
         let (host_volume_specs, new_remote_volumes) =
             smolvm::remote_volume::split_specs(&self.volume)?;
+        super::common::refuse_named_volumes(&host_volume_specs, "update")?;
         let new_mounts = HostMount::parse(&host_volume_specs)?;
 
         // Preserve mount modes and ordering while applying additions/removals.
@@ -339,7 +340,12 @@ fn run_engine_env_update(name: &str, env: &[String], remove_env: &[String]) -> a
         #[command(subcommand)]
         command: smolvm::cli::machine::MachineCmd,
     }
-    let mut argv = vec!["smol".to_string(), "update".to_string(), "--name".to_string(), name.to_string()];
+    let mut argv = vec![
+        "smol".to_string(),
+        "update".to_string(),
+        "--name".to_string(),
+        name.to_string(),
+    ];
     for spec in env {
         argv.push("--env".to_string());
         argv.push(spec.clone());
