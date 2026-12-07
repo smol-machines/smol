@@ -2,7 +2,8 @@
 //!
 //! Supports three modes:
 //! - Interactive device flow (default): opens browser, polls for approval
-//! - Direct token (`--token`): for CI/CD pipelines
+//! - Direct token (`--token`): deprecated, the token is visible to other local
+//!   users in the process list; use `--token-stdin`
 //! - Stdin token (`--token-stdin`): piped from secret managers
 
 use super::auth;
@@ -15,11 +16,12 @@ pub struct LoginCmd {
     #[arg(long, value_name = "REGISTRY")]
     pub registry: Option<String>,
 
-    /// Provide a token directly (for CI/CD)
+    /// Provide a token directly. Deprecated: it shows in the process list to
+    /// other users on this host; pipe it to --token-stdin instead
     #[arg(long)]
     pub token: Option<String>,
 
-    /// Read token from stdin
+    /// Read token from stdin (for CI/CD: `echo "$TOKEN" | smol auth login --token-stdin`)
     #[arg(long)]
     pub token_stdin: bool,
 
@@ -36,6 +38,11 @@ impl LoginCmd {
             .unwrap_or_else(|| smolvm::registry::SMOLMACHINES_REGISTRY.to_string());
 
         if let Some(ref token) = self.token {
+            eprintln!(
+                "warning: --token puts the token in this process's arguments, readable by \
+                 other users on this host; use `--token-stdin` and treat the token as exposed \
+                 on a shared host"
+            );
             return store_token(&registry, token.clone(), None, None);
         }
 
