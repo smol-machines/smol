@@ -6,13 +6,19 @@
 # emits `-Wl,--fix-cortex-a53-843419` (a Cortex-A53 erratum workaround) which
 # zig 0.13's driver rejects with "unsupported linker arg", failing the link.
 #
-# This shim strips that one flag from every zig invocation and forwards to the
+# The engine's SHA-256 assembly (sha2-asm) is compiled with
+# `-march=armv8-a+crypto`. zig 0.13 reads that as a CPU named "armv8" and stops
+# with "unknown CPU", and its own CPU features do not reach the assembler, so
+# the flag is handed to the assembler as it is.
+#
+# This shim rewrites those two flags in every zig invocation and forwards to the
 # real zig (path in $REAL_ZIG), so napi's own zig handling keeps working. It is
 # placed ahead of the real zig on PATH only for the arm64-linux addon build.
 set -euo pipefail
 args=()
 for a in "$@"; do
   [ "$a" = "-Wl,--fix-cortex-a53-843419" ] && continue
+  [ "$a" = "-march=armv8-a+crypto" ] && a="-Wa,-march=armv8-a+crypto"
   args+=("$a")
 done
 exec "${REAL_ZIG:?REAL_ZIG must point at the real zig}" "${args[@]}"
