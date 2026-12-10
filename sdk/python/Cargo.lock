@@ -1076,9 +1076,9 @@ checksum = "92773504d58c093f6de2459af4af33faa518c13451eb8f2b5698ed3d36e7c813"
 
 [[package]]
 name = "ecdsa"
-version = "0.17.0"
+version = "0.17.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c0681a4fc24c767085329728d8dfba959af91228aa4610cca4f8ce317ba46ae0"
+checksum = "b31635845eb6b8be1cc614f7362b617641f5cac177e88da15cc759461c832d53"
 dependencies = [
  "der",
  "digest 0.11.3",
@@ -2546,9 +2546,9 @@ dependencies = [
 
 [[package]]
 name = "p521"
-version = "0.14.0"
+version = "0.14.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4ad64cc32c2dc466317c12ee5853e61f159f9eab1fe7efade0395dc2e7b43449"
+checksum = "8e6634cd83c1e13e476d1ffefb06c9c070ec60c3f556cd6f5191fe495759dc08"
 dependencies = [
  "base16ct",
  "ecdsa",
@@ -3439,15 +3439,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b39cdef0fa800fc44525c84ccb54a029961a8215f9619753635a9c0d2538d46d"
 
 [[package]]
-name = "ruzstd"
-version = "0.9.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "69e4ce4a039f42bf25920b95667e4d789e98749ab11bbb8d2c2936f788421bb5"
-dependencies = [
- "twox-hash",
-]
-
-[[package]]
 name = "ryu"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3710,6 +3701,7 @@ dependencies = [
  "cfg-if",
  "cpufeatures 0.2.17",
  "digest 0.10.7",
+ "sha2-asm",
 ]
 
 [[package]]
@@ -3721,6 +3713,15 @@ dependencies = [
  "cfg-if",
  "cpufeatures 0.3.1",
  "digest 0.11.3",
+]
+
+[[package]]
+name = "sha2-asm"
+version = "0.6.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b845214d6175804686b2bd482bcffe96651bb2d1200742b712003504a2dac1ab"
+dependencies = [
+ "cc",
 ]
 
 [[package]]
@@ -3817,7 +3818,7 @@ dependencies = [
 
 [[package]]
 name = "smolfile"
-version = "1.37.0"
+version = "1.37.2"
 dependencies = [
  "serde",
  "smolvm-protocol",
@@ -3827,7 +3828,7 @@ dependencies = [
 
 [[package]]
 name = "smolvm"
-version = "1.37.0"
+version = "1.37.2"
 dependencies = [
  "anyhow",
  "async-stream",
@@ -3907,7 +3908,7 @@ dependencies = [
 
 [[package]]
 name = "smolvm-checkpoint"
-version = "1.37.0"
+version = "1.37.2"
 dependencies = [
  "hex",
  "libc",
@@ -3923,7 +3924,7 @@ dependencies = [
 
 [[package]]
 name = "smolvm-credentials"
-version = "1.37.0"
+version = "1.37.2"
 dependencies = [
  "aho-corasick",
  "anyhow",
@@ -3950,7 +3951,7 @@ dependencies = [
 
 [[package]]
 name = "smolvm-cuda"
-version = "1.37.0"
+version = "1.37.2"
 dependencies = [
  "getrandom 0.3.4",
  "libc",
@@ -3959,7 +3960,7 @@ dependencies = [
 
 [[package]]
 name = "smolvm-network"
-version = "1.37.0"
+version = "1.37.2"
 dependencies = [
  "crossbeam-queue",
  "getrandom 0.3.4",
@@ -3976,18 +3977,18 @@ dependencies = [
 
 [[package]]
 name = "smolvm-oci-layer"
-version = "1.37.0"
+version = "1.37.2"
 dependencies = [
  "flate2",
  "libc",
- "ruzstd",
  "smolvm-tar",
  "tracing",
+ "zstd",
 ]
 
 [[package]]
 name = "smolvm-pack"
-version = "1.37.0"
+version = "1.37.2"
 dependencies = [
  "crc32fast",
  "libc",
@@ -4007,14 +4008,14 @@ dependencies = [
 
 [[package]]
 name = "smolvm-paths"
-version = "1.37.0"
+version = "1.37.2"
 dependencies = [
  "dirs",
 ]
 
 [[package]]
 name = "smolvm-protocol"
-version = "1.37.0"
+version = "1.37.2"
 dependencies = [
  "base64 0.22.1",
  "serde",
@@ -4024,7 +4025,7 @@ dependencies = [
 
 [[package]]
 name = "smolvm-registry"
-version = "1.37.0"
+version = "1.37.2"
 dependencies = [
  "bytes",
  "filetime",
@@ -4235,7 +4236,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.4.2",
+ "getrandom 0.3.4",
  "once_cell",
  "rustix",
  "windows-sys 0.52.0",
@@ -4635,12 +4636,6 @@ dependencies = [
  "sha1 0.10.6",
  "thiserror 2.0.18",
 ]
-
-[[package]]
-name = "twox-hash"
-version = "2.1.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "86a801b3cea342a06d468c8710662aa29e5e05e4f5c0d62f00bbb7f2ad7941c2"
 
 [[package]]
 name = "typed-path"
