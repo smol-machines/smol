@@ -548,10 +548,19 @@ def _native_config(name: str, config: MachineConfig) -> dict:
                 res["cpus"] = r.cpus
             if r.memory_mb is not None:
                 res["memory_mib"] = r.memory_mb
-            if r.allow_cidrs is not None:
-                res["allowed_cidrs"] = list(r.allow_cidrs)
-            if r.allow_hosts is not None:
-                res["allowed_hosts"] = list(r.allow_hosts)
+            if network is not False:
+                has_allow_list = r.allow_cidrs is not None or r.allow_hosts is not None
+                empty_allow_list = (
+                    has_allow_list and not r.allow_cidrs and not r.allow_hosts
+                )
+                if empty_allow_list:
+                    res["allowed_cidrs"] = ["127.0.0.0/8", "::1/128"]
+                    res["allowed_hosts"] = []
+                else:
+                    if r.allow_cidrs is not None:
+                        res["allowed_cidrs"] = list(r.allow_cidrs)
+                    if r.allow_hosts is not None:
+                        res["allowed_hosts"] = list(r.allow_hosts)
             if r.storage_gb is not None:
                 res["storage_gib"] = r.storage_gb
             if r.overlay_gb is not None:

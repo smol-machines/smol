@@ -967,10 +967,26 @@ impl NapiMachine {
         pack: String,
         config: Option<MachineConfig>,
     ) -> napi::Result<NapiMachine> {
-        let (spec, credential_values) = match config.as_ref() {
+        let network_disabled = config
+            .as_ref()
+            .and_then(|c| c.resources.as_ref())
+            .and_then(|r| r.network)
+            == Some(false);
+        let (mut spec, credential_values) = match config.as_ref() {
             Some(config) => create_spec(config)?,
             None => Default::default(),
         };
+        // A pack carries its own outbound policy, and `net: false` in a spec
+        // only says the caller did not ask for networking, so it inherits the
+        // pack's. A caller who said `network: false` gets egress off, set by
+        // the create itself: the machine never exists with the pack's policy.
+        if network_disabled {
+            spec.egress = Some(smolvm::data::network::EgressPolicy {
+                network: false,
+                cidrs: Vec::new(),
+                hosts: Vec::new(),
+            });
+        }
         let runtime = runtime().into_napi()?;
         let created = name.clone();
         let creating = runtime.clone();

@@ -868,13 +868,37 @@ impl Machine {
         pack: String,
         config: Option<&Bound<'_, PyDict>>,
     ) -> PyResult<Self> {
-        let (spec, credential_values) = match config {
+        let network_disabled = match config {
+            Some(c) => match c.get_item("resources")? {
+                Some(r) => match r.downcast::<PyDict>() {
+                    Ok(rd) => match rd.get_item("network")? {
+                        Some(v) if !v.is_none() => !v.extract::<bool>()?,
+                        _ => false,
+                    },
+                    Err(_) => false,
+                },
+                None => false,
+            },
+            None => false,
+        };
+        let (mut spec, credential_values) = match config {
             Some(config) => {
                 let (_, spec, values) = create_spec_from_config(config)?;
                 (spec, values)
             }
             None => Default::default(),
         };
+        // A pack carries its own outbound policy, and `net: false` in a spec
+        // only says the caller did not ask for networking, so it inherits the
+        // pack's. A caller who said `network=False` gets egress off, set by
+        // the create itself: the machine never exists with the pack's policy.
+        if network_disabled {
+            spec.egress = Some(smolvm::data::network::EgressPolicy {
+                network: false,
+                cidrs: Vec::new(),
+                hosts: Vec::new(),
+            });
+        }
         let runtime = runtime().map_err(err)?;
         py.allow_threads(|| {
             runtime.create_machine_from_pack_with(&name, std::path::Path::new(&pack), &spec)

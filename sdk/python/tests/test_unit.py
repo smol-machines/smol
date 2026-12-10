@@ -834,6 +834,93 @@ def test_rollout_automatic_cohorts_partition_large_batches():
     assert cohorts[0]["id"] != cohorts[2]["id"]
 
 
+# --- _native_config: a .smolmachine create honours the caller's egress (#1989) ---
+# The native create reads `resources.network is False` as "egress off" and an
+# allow list as replacing the pack's; saying nothing keeps the pack's policy.
+def test_pack_without_caller_egress_says_nothing_about_the_network():
+    res = _native_config("m", MachineConfig(image="app.smolmachine")).get("resources", {})
+    assert res.get("network") is None
+    assert "allowed_cidrs" not in res
+    assert "allowed_hosts" not in res
+
+
+def test_pack_create_forwards_the_callers_allow_list():
+    cfg = MachineConfig(
+        image="app.smolmachine",
+        resources=ResourceSpec(allow_hosts=["api.github.com"], allow_cidrs=["10.0.0.0/8"]),
+    )
+    res = _native_config("m", cfg)["resources"]
+    assert res["allowed_cidrs"] == ["10.0.0.0/8"]
+    assert res["allowed_hosts"] == ["api.github.com"]
+
+
+def test_pack_create_hands_network_false_to_the_native_create_over_an_allow_list():
+    for cfg in (
+        MachineConfig(image="app.smolmachine", network=False),
+        MachineConfig(image="app.smolmachine", resources=ResourceSpec(network=False)),
+        MachineConfig(
+            image="app.smolmachine",
+            resources=ResourceSpec(network=False, allow_hosts=["api.github.com"], allow_cidrs=["10.0.0.0/8"]),
+        ),
+    ):
+        res = _native_config("m", cfg)["resources"]
+        assert res["network"] is False
+        assert "allowed_cidrs" not in res
+        assert "allowed_hosts" not in res
+
+
+def test_pack_create_empty_allow_list_allows_nothing():
+    cfg = MachineConfig(image="app.smolmachine", resources=ResourceSpec(allow_hosts=[]))
+    res = _native_config("m", cfg)["resources"]
+    assert res["allowed_cidrs"] == ["127.0.0.0/8", "::1/128"]
+    assert res["allowed_hosts"] == []
+
+
+def test_pack_create_passes_the_override_to_the_native_engine():
+    calls = []
+
+    class FakeNativeMachine:
+        @staticmethod
+        def create_from_pack(*args):
+            calls.append(args)
+            raise RuntimeError("[INVALID_CONFIG] stop here")
+
+    fake = SimpleNamespace(Machine=FakeNativeMachine)
+    cfg = MachineConfig(
+        name="p", image="/tmp/app.smolmachine",
+        resources=ResourceSpec(allow_hosts=["api.github.com"]),
+    )
+    with mock.patch.object(transport_module, "_load_native", return_value=fake):
+        try:
+            transport_module.make_transport(cfg, ConnectOptions())
+        except SmolError:
+            pass
+    assert len(calls) == 1
+    assert calls[0][0] == "p"
+    assert calls[0][1] == "/tmp/app.smolmachine"
+    assert calls[0][2]["resources"]["allowed_hosts"] == ["api.github.com"]
+
+
+def test_pack_create_passes_network_false_to_the_native_engine():
+    calls = []
+
+    class FakeNativeMachine:
+        @staticmethod
+        def create_from_pack(*args):
+            calls.append(args)
+            raise RuntimeError("[INVALID_CONFIG] stop here")
+
+    fake = SimpleNamespace(Machine=FakeNativeMachine)
+    cfg = MachineConfig(name="p", image="/tmp/app.smolmachine", network=False)
+    with mock.patch.object(transport_module, "_load_native", return_value=fake):
+        try:
+            transport_module.make_transport(cfg, ConnectOptions())
+        except SmolError:
+            pass
+    assert len(calls) == 1
+    assert calls[0][2]["resources"]["network"] is False
+
+
 # --- resolve_network: a top-level `network` must not be dropped (Node parity) ---
 def test_toplevel_network_is_honoured_instead_of_dropped():
     cfg = MachineConfig(image="alpine", network=True)

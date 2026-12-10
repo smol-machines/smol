@@ -576,6 +576,44 @@ check('asking for neither leaves network unset', () => {
   assert.strictEqual(toNativeConfig('m', { image: 'alpine' }).resources, undefined);
 });
 
+// --- toNativeConfig: a .smolmachine create honours the caller's egress (#1989) ---
+// The native create reads `resources.network === false` as "egress off" and an
+// allow list as replacing the pack's; saying nothing keeps the pack's policy.
+check('a pack create without caller egress says nothing about the network', () => {
+  const nc = toNativeConfig('m', { image: 'app.smolmachine' });
+  assert.strictEqual(nc.resources?.network, undefined);
+  assert.strictEqual(nc.resources?.allowedCidrs, undefined);
+  assert.strictEqual(nc.resources?.allowedHosts, undefined);
+});
+
+check('a pack create forwards the caller allow list', () => {
+  const nc = toNativeConfig('m', {
+    image: 'app.smolmachine',
+    resources: { allowHosts: ['api.github.com'], allowCidrs: ['10.0.0.0/8'] },
+  });
+  assert.deepStrictEqual(nc.resources?.allowedCidrs, ['10.0.0.0/8']);
+  assert.deepStrictEqual(nc.resources?.allowedHosts, ['api.github.com']);
+});
+
+check('a pack create hands network: false to the native create, over an allow list', () => {
+  for (const config of [
+    { image: 'app.smolmachine', network: false },
+    { image: 'app.smolmachine', resources: { network: false } },
+    { image: 'app.smolmachine', resources: { network: false, allowHosts: ['api.github.com'], allowCidrs: ['10.0.0.0/8'] } },
+  ]) {
+    const nc = toNativeConfig('m', config);
+    assert.strictEqual(nc.resources?.network, false);
+    assert.strictEqual(nc.resources?.allowedCidrs, undefined);
+    assert.strictEqual(nc.resources?.allowedHosts, undefined);
+  }
+});
+
+check('a pack create with an empty allow list allows nothing', () => {
+  const nc = toNativeConfig('m', { image: 'app.smolmachine', resources: { allowHosts: [] } });
+  assert.deepStrictEqual(nc.resources?.allowedCidrs, ['127.0.0.0/8', '::1/128']);
+  assert.deepStrictEqual(nc.resources?.allowedHosts, []);
+});
+
 // --- bundlers: nothing they can trace may lead into the native addon ---
 // webpack and Turbopack follow every visible require/require.resolve; following
 // ./binding.js reaches the `.node` addon and fails the app's build.
