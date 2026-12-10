@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { wrapNativeError, SmolError } from '../errors';
 import { adapterSha256, RolloutClient } from '../rollout';
-import { checkCloudFileSize, cliConfigApiKey, CLOUD_MAX_FILE_BYTES, egressPolicy, encodePath, errorSentence, packEgressOverride, resolveNetwork, selectsCloud, toNativeConfig, transferTimeoutMs } from '../transport';
+import { checkCloudFileSize, cliConfigApiKey, CLOUD_MAX_FILE_BYTES, egressPolicy, encodePath, errorSentence, resolveNetwork, selectsCloud, toNativeConfig, transferTimeoutMs } from '../transport';
 import { wireDefaultHardening } from '../assets';
 import { Machine } from '../machine';
 
@@ -576,56 +576,42 @@ check('asking for neither leaves network unset', () => {
   assert.strictEqual(toNativeConfig('m', { image: 'alpine' }).resources, undefined);
 });
 
-// --- packEgressOverride / toNativeConfig: a .smolmachine create honours the caller's egress (#1989) ---
-check('a pack create without caller egress keeps the pack policy', () => {
-  assert.strictEqual(packEgressOverride({ image: 'app.smolmachine' }), undefined);
-});
-
-check('a pack create forwards the caller allow list', () => {
-  assert.deepStrictEqual(
-    packEgressOverride({
-      image: 'app.smolmachine',
-      resources: { allowHosts: ['api.github.com'], allowCidrs: ['10.0.0.0/8'] },
-    }),
-    { network: true, cidrs: ['10.0.0.0/8'], hosts: ['api.github.com'] },
-  );
-});
-
-check('a pack create honours network: false over an allow list', () => {
-  const off = { network: false, cidrs: [], hosts: [] };
-  assert.deepStrictEqual(packEgressOverride({ image: 'app.smolmachine', network: false }), off);
-  assert.deepStrictEqual(
-    packEgressOverride({
-      image: 'app.smolmachine',
-      resources: { network: false, allowHosts: ['api.github.com'] },
-    }),
-    off,
-  );
-  const nc = toNativeConfig('m', {
-    image: 'app.smolmachine',
-    resources: { network: false, allowHosts: ['api.github.com'], allowCidrs: ['10.0.0.0/8'] },
-  });
-  assert.strictEqual(nc.resources?.network, false);
+// --- toNativeConfig: a .smolmachine create honours the caller's egress (#1989) ---
+// The native create reads `resources.network === false` as "egress off" and an
+// allow list as replacing the pack's; saying nothing keeps the pack's policy.
+check('a pack create without caller egress says nothing about the network', () => {
+  const nc = toNativeConfig('m', { image: 'app.smolmachine' });
+  assert.strictEqual(nc.resources?.network, undefined);
   assert.strictEqual(nc.resources?.allowedCidrs, undefined);
   assert.strictEqual(nc.resources?.allowedHosts, undefined);
 });
 
+check('a pack create forwards the caller allow list', () => {
+  const nc = toNativeConfig('m', {
+    image: 'app.smolmachine',
+    resources: { allowHosts: ['api.github.com'], allowCidrs: ['10.0.0.0/8'] },
+  });
+  assert.deepStrictEqual(nc.resources?.allowedCidrs, ['10.0.0.0/8']);
+  assert.deepStrictEqual(nc.resources?.allowedHosts, ['api.github.com']);
+});
+
+check('a pack create hands network: false to the native create, over an allow list', () => {
+  for (const config of [
+    { image: 'app.smolmachine', network: false },
+    { image: 'app.smolmachine', resources: { network: false } },
+    { image: 'app.smolmachine', resources: { network: false, allowHosts: ['api.github.com'], allowCidrs: ['10.0.0.0/8'] } },
+  ]) {
+    const nc = toNativeConfig('m', config);
+    assert.strictEqual(nc.resources?.network, false);
+    assert.strictEqual(nc.resources?.allowedCidrs, undefined);
+    assert.strictEqual(nc.resources?.allowedHosts, undefined);
+  }
+});
+
 check('a pack create with an empty allow list allows nothing', () => {
-  assert.deepStrictEqual(
-    packEgressOverride({ image: 'app.smolmachine', resources: { allowHosts: [] } }),
-    egressPolicy('deny-all'),
-  );
   const nc = toNativeConfig('m', { image: 'app.smolmachine', resources: { allowHosts: [] } });
   assert.deepStrictEqual(nc.resources?.allowedCidrs, ['127.0.0.0/8', '::1/128']);
   assert.deepStrictEqual(nc.resources?.allowedHosts, []);
-});
-
-check('a pack create with network: true alone keeps the pack policy', () => {
-  assert.strictEqual(packEgressOverride({ image: 'app.smolmachine', network: true }), undefined);
-  assert.strictEqual(
-    packEgressOverride({ image: 'app.smolmachine', resources: { network: true } }),
-    undefined,
-  );
 });
 
 // --- bundlers: nothing they can trace may lead into the native addon ---

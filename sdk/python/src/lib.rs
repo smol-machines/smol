@@ -881,28 +881,27 @@ impl Machine {
             },
             None => false,
         };
-        let (spec, credential_values) = match config {
+        let (mut spec, credential_values) = match config {
             Some(config) => {
                 let (_, spec, values) = create_spec_from_config(config)?;
                 (spec, values)
             }
             None => Default::default(),
         };
+        // A pack carries its own outbound policy, and `net: false` in a spec
+        // only says the caller did not ask for networking, so it inherits the
+        // pack's. A caller who said `network=False` gets egress off, set by
+        // the create itself: the machine never exists with the pack's policy.
+        if network_disabled {
+            spec.egress = Some(smolvm::data::network::EgressPolicy {
+                network: false,
+                cidrs: Vec::new(),
+                hosts: Vec::new(),
+            });
+        }
         let runtime = runtime().map_err(err)?;
         py.allow_threads(|| {
-            runtime.create_machine_from_pack_with(&name, std::path::Path::new(&pack), &spec)?;
-            if network_disabled {
-                let off = smolvm::data::network::EgressPolicy {
-                    network: false,
-                    cidrs: Vec::new(),
-                    hosts: Vec::new(),
-                };
-                if let Err(err) = runtime.set_egress_policy(&name, &off) {
-                    let _ = runtime.delete_machine(&name);
-                    return Err(err);
-                }
-            }
-            Ok(())
+            runtime.create_machine_from_pack_with(&name, std::path::Path::new(&pack), &spec)
         })
         .map_err(err)?;
         if !credential_values.is_empty() {
