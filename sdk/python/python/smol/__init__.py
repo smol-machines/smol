@@ -55,7 +55,7 @@ from .types import (
     ResourceSpec,
 )
 
-__version__ = "1.40.5"
+__version__ = "1.40.14"
 
 __all__ = [
     "Machine",

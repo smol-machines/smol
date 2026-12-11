@@ -28,7 +28,7 @@ jobs:
       group: windows-packages-${{ github.ref }}
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     env:
-      ENGINE_TAG: ${{ inputs.engine_version || 'v1.40.5' }}
+      ENGINE_TAG: ${{ inputs.engine_version || 'v1.40.14' }}
       ENGINE_REPO: ${{ vars.SMOLVM_ENGINE_REPO || 'smol-machines/smolvm' }}
       CARGO_TARGET_DIR: ${{ github.workspace }}/target
     steps:
@@ -38,7 +38,7 @@ jobs:
           # The preview includes the Windows shutdown fix (smolvm#2519) in
           # the host bindings. Its guest and helper are unchanged from v1.38.0.
           # Release builds use the same tag for source and runtime assets.
-          ref: ${{ inputs.engine_version || '20099f2f399a9e0324e94cd0dc07236912a7c82b' }}
+          ref: ${{ inputs.engine_version || 'a1bf3e489b99baccae0705b547e2e55bd5b1ef77' }}
           path: engine
       - uses: actions/checkout@v4
         with:
