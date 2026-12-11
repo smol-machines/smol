@@ -327,6 +327,56 @@ merely reusing image layers. The initial implementation supports Linux
 single-container tasks with a published `docker_image`; Docker Compose and
 Dockerfile-only tasks fail clearly instead of silently changing semantics.
 
+### mini-swe-agent environment
+
+Run each [mini-swe-agent](https://github.com/SWE-agent/mini-swe-agent) task in
+its own machine. mini-swe-agent loads an environment by dotted path, so it needs
+no change:
+
+```bash
+pip install 'smolmachines[mini-swe-agent]'
+```
+
+```yaml
+environment:
+  environment_class: smol.mini_swe_agent.SmolEnvironment
+  image: python:3.12-slim
+```
+
+`SmolEnvironment` takes the options of mini-swe-agent's `DockerEnvironment`
+(`image`, `cwd`, `env`, `forward_env`, `timeout`, `interpreter`,
+`pull_timeout`) plus `cpus`, `memory_mb` and `network`.
+
+mini-swe-agent's SWE-bench runner sets each instance's image only for its
+built-in environments, so a dotted-path environment would boot the config's one
+image for every instance. Wrap the runner to pass the instance's image:
+
+```python
+# run_swebench_smol.py
+from minisweagent.run.benchmarks import swebench
+
+get_instance_environment = swebench.get_sb_environment
+
+
+def get_sb_environment(config, instance):
+    image = swebench.get_swebench_docker_image_name(instance)
+    environment = {**config["environment"], "image": image}
+    return get_instance_environment({**config, "environment": environment}, instance)
+
+
+swebench.get_sb_environment = get_sb_environment
+swebench.app()
+```
+
+```bash
+python run_swebench_smol.py --subset lite --split dev --slice 0:5 -m <model> \
+  -c swebench.yaml --environment-class smol.mini_swe_agent.SmolEnvironment
+```
+
+SWE-bench's images are `linux/amd64`, and a machine pulls its image for the
+host's own architecture, so run them on an x86_64 Linux host with KVM. On Apple
+silicon, use arm64 images.
+
 ### Ray Sandboxes backend
 
 Run `ray.experimental.sandbox` (Ray 2.58+) on smol machines instead of gVisor
