@@ -485,7 +485,11 @@ export declare class NapiMachine {
   stop(options?: StopOptions | undefined | null): Promise<void>
   /** Save execution durably and stop the machine. */
   pause(): Promise<void>
-  resume(): Promise<void>
+  /**
+   * Resume saved execution. A machine that needs an egress interceptor
+   * takes its binding again here: it is never saved with the pause.
+   */
+  resume(interceptorAddress?: string | undefined | null, interceptorToken?: string | undefined | null): Promise<void>
   /**
    * The machine's published ports, read from its record whether or not it
    * runs.

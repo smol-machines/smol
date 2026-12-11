@@ -138,6 +138,40 @@ def test_local_interceptor_forwarded_on_create_reconnect_and_restart():
     assert binding.token not in repr(MachineConfig(egress_interceptor=binding))
 
 
+def test_local_resume_gives_the_interceptor_binding_again():
+    """A pause never saves the binding, so resume passes the handle's own, or a
+    fresh one the caller brings (and keeps it). The cloud refuses one."""
+    binding = EgressInterceptor("127.0.0.1:9000", "a5" * 32)
+    rotated = EgressInterceptor("127.0.0.1:9000", "b6" * 32)
+    calls = []
+
+    class FakeMachine:
+        def resume(self, address=None, token=None):
+            calls.append((address, token))
+
+    with mock.patch.object(transport_module.LocalTransport, "wait_until_ready"):
+        plain = transport_module.LocalTransport(FakeMachine(), cleanup_on_exit=False)
+        plain.resume()
+        bound = transport_module.LocalTransport(FakeMachine(), cleanup_on_exit=False, interceptor=binding)
+        bound.resume()
+        bound.resume(interceptor=rotated)
+        bound.resume()
+
+    assert calls == [
+        (None, None),
+        (binding.address, binding.token),
+        (rotated.address, rotated.token),
+        (rotated.address, rotated.token),
+    ]
+    cloud = transport_module.CloudTransport.__new__(transport_module.CloudTransport)
+    try:
+        cloud.resume(interceptor=binding)
+    except transport_module.NotSupportedError:
+        pass
+    else:
+        raise AssertionError("the cloud accepted a local-only interceptor on resume")
+
+
 def test_connect_to_paused_local_machine_does_not_wait_for_agent():
     class FakeMachine:
         @staticmethod

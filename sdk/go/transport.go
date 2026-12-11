@@ -39,7 +39,7 @@ type transport interface {
 	updateCredentialValues(ctx context.Context, values map[string]string) error
 	stop(ctx context.Context) error
 	pause(ctx context.Context) error
-	resume(ctx context.Context) error
+	resume(ctx context.Context, interceptor *EgressInterceptor) error
 	start(ctx context.Context, interceptor *EgressInterceptor) error
 	delete(ctx context.Context) error
 	deleteWithUsage(ctx context.Context) (*MachineUsageReport, error)

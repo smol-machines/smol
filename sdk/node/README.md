@@ -31,6 +31,9 @@ const intercepted = await Machine.create({
   network: true,
   egressInterceptor: { address: '127.0.0.1:9000', token: process.env.SMOLVM_INTERCEPTOR_TOKEN! },
 });
+// A pause never saves the binding. `resume()` gives the handle's own again;
+// pass a fresh one after rotating the token:
+// await intercepted.resume({ egressInterceptor: { address: '127.0.0.1:9000', token: newToken } });
 // Supply the binding again when connecting from a new process:
 // await Machine.connect(intercepted.name, { target: 'local', egressInterceptor: { address: '127.0.0.1:9000', token: process.env.SMOLVM_INTERCEPTOR_TOKEN! } });
 

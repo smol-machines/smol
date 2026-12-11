@@ -53,7 +53,9 @@ from smol import EgressInterceptor
 binding = EgressInterceptor("127.0.0.1:9000", os.environ["SMOLVM_INTERCEPTOR_TOKEN"])
 with Machine.create(MachineConfig(network=True, egress_interceptor=binding)) as m:
     pass
-# A new process must supply the binding again when connecting to a stopped machine:
+# A pause never saves the binding. m.resume() gives the handle's own again;
+# pass a fresh one after rotating the token: m.resume(egress_interceptor=new_binding)
+# A new process must supply the binding again when connecting to a stopped or paused machine:
 # Machine.connect("my-persistent-machine", ConnectOptions(target="local", egress_interceptor=binding))
 
 # Branch a prepared machine: a CoW clone of its RAM and disks, typically under

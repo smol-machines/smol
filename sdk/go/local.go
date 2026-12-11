@@ -390,9 +390,18 @@ func (t *localTransport) pause(ctx context.Context) error {
 	return nil
 }
 
-func (t *localTransport) resume(ctx context.Context) error {
-	if err := localCall(ctx, "resume", nameArgs{t.n}, nil); err != nil {
+func (t *localTransport) resume(ctx context.Context, interceptor *EgressInterceptor) error {
+	// The binding is never saved with a pause, so the handle gives its own
+	// again unless the caller brings a fresh one (a rotated token).
+	binding := interceptor
+	if binding == nil {
+		binding = t.interceptor
+	}
+	if err := localCall(ctx, "resume", interceptorArgs(t.n, binding), nil); err != nil {
 		return err
+	}
+	if interceptor != nil {
+		t.interceptor = interceptor
 	}
 	if t.owned {
 		trackLocal(t)

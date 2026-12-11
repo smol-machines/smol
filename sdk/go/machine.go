@@ -258,8 +258,17 @@ func (m *Machine) Stop(ctx context.Context) error { return m.t.stop(ctx) }
 // Pause saves RAM and disk durably, then stops at that execution boundary.
 func (m *Machine) Pause(ctx context.Context) error { return m.t.pause(ctx) }
 
-// Resume resumes saved execution.
-func (m *Machine) Resume(ctx context.Context) error { return m.t.resume(ctx) }
+// Resume resumes saved execution. A local machine that needs an egress
+// interceptor is given the binding this handle has again: a pause never saves
+// it.
+func (m *Machine) Resume(ctx context.Context) error { return m.t.resume(ctx, nil) }
+
+// ResumeWith resumes saved execution with a fresh interceptor binding for a
+// local machine, for example after its token was rotated; nil reuses the
+// previous binding, as Resume does.
+func (m *Machine) ResumeWith(ctx context.Context, interceptor *EgressInterceptor) error {
+	return m.t.resume(ctx, interceptor)
+}
 
 // Delete stops the machine and deletes its storage.
 func (m *Machine) Delete(ctx context.Context) error { return m.t.delete(ctx) }

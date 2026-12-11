@@ -659,6 +659,10 @@ export interface StartOptions {
 
 /** Options for `Machine.resume`. */
 export interface ResumeOptions {
+  /** The interceptor binding for this launch (local). A pause never saves
+   *  it, so a machine that needs one is given it again; omit to reuse the
+   *  binding this handle was created or connected with. */
+  egressInterceptor?: EgressInterceptor;
   /** Wait for the guest to be ready before returning (default true). */
   waitUntilReady?: boolean;
 }

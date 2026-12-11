@@ -296,11 +296,9 @@ impl NapiMachine {
                 .iter()
                 .any(|record| record.name == name && record.paused_checkpoint.is_some());
         if has_saved_execution {
-            if interceptor.is_some() {
-                return Err(napi::Error::from_reason(
-                    "cannot bind an egress interceptor to a paused machine; resume does not install a new binding",
-                ));
-            }
+            // The binding was checked above and is the caller's to give again
+            // at `resume`, which is what installs it: a paused machine has no
+            // VMM to bind.
             return Ok(Self { name });
         }
         runtime
@@ -889,14 +887,31 @@ impl NapiMachine {
             .into_napi()
     }
 
+    /// Resume saved execution. A machine that needs an egress interceptor
+    /// takes its binding again here: it is never saved with the pause.
     #[napi]
-    pub async fn resume(&self) -> napi::Result<()> {
+    pub async fn resume(
+        &self,
+        interceptor_address: Option<String>,
+        interceptor_token: Option<String>,
+    ) -> napi::Result<()> {
+        let interceptor = parse_interceptor(interceptor_address, interceptor_token)?;
         let runtime = runtime().into_napi()?;
         let name = self.name.clone();
-        tokio::task::spawn_blocking(move || runtime.resume_machine(&name))
-            .await
-            .map_err(join_error)?
-            .into_napi()
+        tokio::task::spawn_blocking(move || {
+            runtime
+                .resume_machine_with(
+                    &name,
+                    smolvm::embedded::ResumeOptions {
+                        external_interceptor: interceptor,
+                        ..Default::default()
+                    },
+                )
+                .map(|_| ())
+        })
+        .await
+        .map_err(join_error)?
+        .into_napi()
     }
 
     /// The machine's published ports, read from its record whether or not it

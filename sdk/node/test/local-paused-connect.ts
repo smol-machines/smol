@@ -19,12 +19,19 @@ async function main(): Promise<void> {
     const attached = await Machine.connect(name, options);
     assert.equal(await attached.state(), "paused");
     assert.equal(await attached.ready(), false);
+    // Connecting with a binding does not start anything either: the handle
+    // keeps it for `resume`, which is what installs it. A malformed one is
+    // still refused.
+    const bound = await Machine.connect(name, {
+      ...options,
+      egressInterceptor: { address: "127.0.0.1:12345", token: "a5".repeat(32) },
+    });
+    assert.equal(await bound.state(), "paused");
     await assert.rejects(
       Machine.connect(name, {
         ...options,
-        egressInterceptor: { address: "127.0.0.1:12345", token: "a5".repeat(32) },
+        egressInterceptor: { address: "127.0.0.1:12345", token: "not-hex" },
       }),
-      /cannot bind an egress interceptor to a paused machine/,
     );
     assert.equal(await attached.state(), "paused");
     await attached.resume();

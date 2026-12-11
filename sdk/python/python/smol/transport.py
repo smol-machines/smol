@@ -171,7 +171,7 @@ class Transport(Protocol):
     def update_credential_values(self, values: "dict[str, str]") -> None: ...
     def pack(self, output: str) -> str: ...
     def pause(self) -> None: ...
-    def resume(self, wait_until_ready: bool = True) -> None: ...
+    def resume(self, wait_until_ready: bool = True, interceptor: Optional[EgressInterceptor] = None) -> None: ...
     def sync(self) -> None: ...
     def start(self, interceptor: Optional[EgressInterceptor] = None, wait_until_ready: bool = True) -> None: ...
     def delete(self, drain_secs: Optional[float] = None) -> None: ...
@@ -942,9 +942,17 @@ class LocalTransport:
             raise wrap_native_error(e) from e
         _live_local.discard(self)
 
-    def resume(self, wait_until_ready: bool = True) -> None:
+    def resume(self, wait_until_ready: bool = True, interceptor: Optional[EgressInterceptor] = None) -> None:
         try:
-            self._inner.resume()
+            # The binding is never saved with a pause, so the handle gives its
+            # own again unless the caller brings a fresh one (a rotated token).
+            binding = interceptor or self._interceptor
+            if binding is None:
+                self._inner.resume()
+            else:
+                self._inner.resume(binding.address, binding.token)
+            if interceptor is not None:
+                self._interceptor = interceptor
         except Exception as e:  # noqa: BLE001
             raise wrap_native_error(e) from e
         if self._cleanup_on_exit:
@@ -1680,7 +1688,9 @@ class CloudTransport:
     def pause(self) -> None:
         _cloud_fetch(self._base, self._key, "POST", f"/v1/machines/{self._id}/pause", timeout=CLOUD_START_TIMEOUT_S)
 
-    def resume(self, wait_until_ready: bool = True) -> None:
+    def resume(self, wait_until_ready: bool = True, interceptor: Optional[EgressInterceptor] = None) -> None:
+        if interceptor is not None:
+            raise NotSupportedError("egress_interceptor is local-only")
         _cloud_fetch(
             self._base, self._key, "POST", f"/v1/machines/{self._id}/resume",
             timeout=CLOUD_START_TIMEOUT_S, idempotent=True,

@@ -568,9 +568,16 @@ class Machine:
         """Save RAM and disk durably, then stop at that execution boundary."""
         self._t.pause()
 
-    def resume(self, wait_until_ready: bool = True) -> None:
-        """Resume saved execution in this machine."""
-        self._t.resume(wait_until_ready)
+    def resume(
+        self, wait_until_ready: bool = True, egress_interceptor: Optional[EgressInterceptor] = None
+    ) -> None:
+        """Resume saved execution in this machine.
+
+        A local machine that needs an egress interceptor is given its binding
+        again, since a pause never saves it: the handle reuses the one it has,
+        or accepts a fresh one.
+        """
+        self._t.resume(wait_until_ready, egress_interceptor)
 
     def delete(
         self, include_usage: bool = False, drain_secs: Optional[float] = None

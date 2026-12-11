@@ -134,7 +134,7 @@ pub(crate) fn dispatch(op: &str, args: Value, payload: &mut Payload) -> CallResu
         "sync" => named_unit(args, |rt, name| rt.sync_machine(name)),
         "stop" => named_unit(args, |rt, name| rt.stop_machine(name)),
         "pause" => named_unit(args, |rt, name| rt.pause_machine(name)),
-        "resume" => named_unit(args, |rt, name| rt.resume_machine(name)),
+        "resume" => resume(parse(args)?),
         "delete" => named_unit(args, |rt, name| rt.delete_machine(name)),
         "stream_open" => stream_open(parse(args)?),
         "stream_next" => stream_next(parse(args)?),
@@ -826,6 +826,20 @@ fn connect(a: StartArgs) -> CallResult {
 fn start(a: StartArgs) -> CallResult {
     let interceptor = interceptor(a.interceptor)?;
     rt()?.start_machine_with_interceptor(&a.name, interceptor)?;
+    Ok(Value::Null)
+}
+
+/// Resume saved execution. A machine that needs an egress interceptor takes
+/// its binding again here: it is never saved with the pause.
+fn resume(a: StartArgs) -> CallResult {
+    let interceptor = interceptor(a.interceptor)?;
+    rt()?.resume_machine_with(
+        &a.name,
+        smolvm::embedded::ResumeOptions {
+            external_interceptor: interceptor,
+            ..Default::default()
+        },
+    )?;
     Ok(Value::Null)
 }
 
