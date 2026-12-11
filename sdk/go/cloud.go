@@ -956,7 +956,10 @@ func (t *cloudTransport) pause(ctx context.Context) error {
 	return err
 }
 
-func (t *cloudTransport) resume(ctx context.Context) error {
+func (t *cloudTransport) resume(ctx context.Context, interceptor *EgressInterceptor) error {
+	if interceptor != nil {
+		return notSupported("EgressInterceptor is local-only.")
+	}
 	if _, err := cloudDo(ctx, t.conn, "POST", t.path("/resume"), fetchOpts{timeout: cloudStartTimeout}); err != nil {
 		return err
 	}

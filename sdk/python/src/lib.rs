@@ -819,11 +819,9 @@ impl Machine {
                 .iter()
                 .any(|record| record.name == name && record.paused_checkpoint.is_some());
         if has_saved_execution {
-            if interceptor.is_some() {
-                return Err(pyo3::exceptions::PyValueError::new_err(
-                    "cannot bind an egress interceptor to a paused machine; resume does not install a new binding",
-                ));
-            }
+            // The binding was checked above and is the caller's to give again
+            // at `resume`, which is what installs it: a paused machine has no
+            // VMM to bind.
             return Ok(Self { name });
         }
         py.allow_threads(|| runtime.connect_or_start_machine_with_interceptor(&name, interceptor))
@@ -1478,10 +1476,29 @@ impl Machine {
             .map_err(err)
     }
 
-    fn resume(&self, py: Python<'_>) -> PyResult<()> {
+    /// Resume saved execution. A machine that needs an egress interceptor
+    /// takes its binding again here: it is never saved with the pause.
+    #[pyo3(signature = (interceptor_address=None, interceptor_token=None))]
+    fn resume(
+        &self,
+        py: Python<'_>,
+        interceptor_address: Option<String>,
+        interceptor_token: Option<String>,
+    ) -> PyResult<()> {
+        let interceptor = parse_interceptor(interceptor_address, interceptor_token)?;
         let runtime = runtime().map_err(err)?;
-        py.allow_threads(|| runtime.resume_machine(&self.name))
-            .map_err(err)
+        py.allow_threads(|| {
+            runtime
+                .resume_machine_with(
+                    &self.name,
+                    smolvm::embedded::ResumeOptions {
+                        external_interceptor: interceptor,
+                        ..Default::default()
+                    },
+                )
+                .map(|_| ())
+        })
+        .map_err(err)
     }
 
     #[pyo3(signature = (drain_secs=None))]

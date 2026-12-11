@@ -1,3 +1,4 @@
+use clap::builder::TypedValueParser;
 use clap::Args;
 
 #[derive(Args, Debug)]
@@ -11,6 +12,21 @@ pub struct SavedExecutionCmd {
     /// Return the local machine identity and saved checkpoint path as JSON.
     #[arg(long, requires = "local")]
     pub json: bool,
+
+    /// Route outbound TCP through a host interceptor on this resume (local).
+    /// A pause never saves the binding, so a machine that needs one is given
+    /// it again. Set SMOLVM_INTERCEPTOR_TOKEN to 64 hex digits.
+    #[arg(long, value_name = "ADDR")]
+    pub egress_interceptor: Option<std::net::SocketAddr>,
+
+    #[arg(
+        long,
+        env = "SMOLVM_INTERCEPTOR_TOKEN",
+        hide = true,
+        hide_env_values = true,
+        value_parser = clap::builder::StringValueParser::new().map(smolvm::secrets::Secret::new)
+    )]
+    pub egress_interceptor_token: Option<smolvm::secrets::Secret>,
 }
 
 impl SavedExecutionCmd {
@@ -25,6 +41,14 @@ impl SavedExecutionCmd {
             resolve::route(Some(&self.name), target)?
         };
         let operation = if resume { "resume" } else { "pause" };
+        anyhow::ensure!(
+            resume || self.egress_interceptor.is_none(),
+            "--egress-interceptor applies to resume: a paused machine has no launch to bind"
+        );
+        anyhow::ensure!(
+            location != Location::Cloud || self.egress_interceptor.is_none(),
+            "--egress-interceptor is only supported for local machines"
+        );
         if self.json && location == Location::Cloud {
             anyhow::bail!("structured saved execution is available for local machines only");
         }
@@ -44,7 +68,31 @@ impl SavedExecutionCmd {
         }
         let runtime = smolvm::embedded::EmbeddedRuntime::new()?;
         if resume {
-            runtime.resume_machine_detached(&name)?;
+            let interceptor = self
+                .egress_interceptor
+                .map(|addr| {
+                    smolvm::embedded::interceptor_endpoint(
+                        &addr.to_string(),
+                        self.egress_interceptor_token
+                            .as_ref()
+                            .ok_or_else(|| {
+                                smolvm::Error::config(
+                                    "egress interceptor",
+                                    "set SMOLVM_INTERCEPTOR_TOKEN to 64 random hex digits",
+                                )
+                            })?
+                            .expose(),
+                    )
+                })
+                .transpose()?;
+            runtime.resume_machine_with(
+                &name,
+                smolvm::embedded::ResumeOptions {
+                    detached: true,
+                    external_interceptor: interceptor,
+                    ..Default::default()
+                },
+            )?;
             if let Some(moved) = super::moved::clear(&name)? {
                 eprintln!(
                     "note: '{name}' runs here again, and its cloud copy cloud/{} ({}) is still \

@@ -572,9 +572,11 @@ export class Machine {
   /** Save RAM and disk durably, then stop at that execution boundary. */
   pause(): Promise<void> { return this.transport.pause(); }
 
-  /** Resume saved execution in this machine. */
+  /** Resume saved execution in this machine. A local machine that needs an
+   *  egress interceptor is given its binding again: the handle reuses the one
+   *  it has, or accepts a fresh one. */
   resume(options: ResumeOptions = {}): Promise<void> {
-    return this.transport.resume(options.waitUntilReady ?? true);
+    return this.transport.resume(options.egressInterceptor, options.waitUntilReady ?? true);
   }
 
   /** Boot a stopped machine with its disk state, not its previous RAM.

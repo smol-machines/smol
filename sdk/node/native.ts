@@ -194,7 +194,7 @@ export interface NapiMachine {
   setPorts(ports: { host: number; guest: number; protocol: string }[]): Promise<void>;
   pack(output: string): Promise<string>;
   pause(): Promise<void>;
-  resume(): Promise<void>;
+  resume(interceptorAddress?: string, interceptorToken?: string): Promise<void>;
   delete(options?: NativeStopOptions): Promise<void>;
 }
 

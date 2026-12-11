@@ -1109,8 +1109,31 @@ impl Transport for LocalTransport {
     }
 
     fn resume(&self) -> Result<()> {
-        self.run(&["machine", "resume", "--name", &self.name])
-            .map(|_| ())
+        // A pause never saves the interceptor binding, so the handle gives
+        // its own again, the token in the environment only.
+        let binding = self
+            .interceptor
+            .lock()
+            .map_err(|_| Error::new(ErrorKind::Other, "interceptor lock poisoned"))?
+            .clone();
+        match binding {
+            Some(binding) => self
+                .run_with_token(
+                    &[
+                        "machine",
+                        "resume",
+                        "--name",
+                        &self.name,
+                        "--egress-interceptor",
+                        &binding.address.to_string(),
+                    ],
+                    Some(&binding.token),
+                )
+                .map(|_| ()),
+            None => self
+                .run(&["machine", "resume", "--name", &self.name])
+                .map(|_| ()),
+        }
     }
 
     fn delete(&self) -> Result<()> {
@@ -2286,6 +2309,24 @@ echo "$* PM=${{PM_AUTH:-}} GH=${{GH_TOKEN:-}}" >> {}"#,
         assert_eq!(single, stub);
         let args = std::fs::read_to_string(&log).unwrap();
         assert!(args.ends_with("--single-file\n"), "{args}");
+    }
+
+    /// A paused machine that needs an interceptor is resumed with the
+    /// handle's binding: the address as a flag, the token in the environment.
+    #[test]
+    fn resume_gives_the_interceptor_binding_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut transport = cli(dir.path(), "test \"$2\" = resume\ntest \"$5\" = --egress-interceptor\ntest \"$6\" = 127.0.0.1:9000\ntest \"$SMOLVM_INTERCEPTOR_TOKEN\" = abc");
+        transport
+            .set_interceptor(EgressInterceptor::new(
+                "127.0.0.1:9000".parse().unwrap(),
+                "abc",
+            ))
+            .unwrap();
+        transport.resume().unwrap();
+        // With no binding the command is the plain one.
+        let plain = cli(dir.path(), "test \"$2\" = resume\ntest \"$#\" = 4");
+        plain.resume().unwrap();
     }
 
     #[test]

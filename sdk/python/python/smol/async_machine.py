@@ -376,9 +376,15 @@ class AsyncMachine:
         """Save RAM and disk durably, then stop."""
         await asyncio.to_thread(self._m.pause)
 
-    async def resume(self, wait_until_ready: bool = True) -> None:
-        """Resume saved execution in this machine."""
-        await asyncio.to_thread(self._m.resume, wait_until_ready)
+    async def resume(
+        self, wait_until_ready: bool = True, egress_interceptor: Optional[EgressInterceptor] = None
+    ) -> None:
+        """Resume saved execution in this machine.
+
+        A local machine that needs an egress interceptor is given its binding
+        again: the handle reuses the one it has, or accepts a fresh one.
+        """
+        await asyncio.to_thread(self._m.resume, wait_until_ready, egress_interceptor)
 
     async def start(
         self, egress_interceptor: Optional[EgressInterceptor] = None, wait_until_ready: bool = True

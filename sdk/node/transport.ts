@@ -174,7 +174,7 @@ export interface Transport {
   pack(output: string): Promise<string>;
   stop(opts?: StopOptions): Promise<void>;
   pause(): Promise<void>;
-  resume(waitUntilReady?: boolean): Promise<void>;
+  resume(interceptor?: EgressInterceptor, waitUntilReady?: boolean): Promise<void>;
   start(interceptor?: EgressInterceptor, waitUntilReady?: boolean): Promise<void>;
   delete(opts?: StopOptions): Promise<void>;
   /** Cloud only: delete and return the settled usage + cost in one call. */
@@ -846,8 +846,17 @@ class LocalTransport implements Transport {
     liveLocal.delete(this);
   }
 
-  async resume(waitUntilReady = true): Promise<void> {
-    try { await this.inner.resume(); } catch (e) { throw wrapNativeError(e); }
+  async resume(interceptor?: EgressInterceptor, waitUntilReady = true): Promise<void> {
+    try {
+      // The binding is never saved with a pause, so the handle gives its own
+      // again unless the caller brings a fresh one (a rotated token).
+      const binding = interceptor ?? this.interceptor;
+      if (binding) await this.inner.resume(binding.address, binding.token);
+      else await this.inner.resume();
+      if (interceptor) this.interceptor = interceptor;
+    } catch (e) {
+      throw wrapNativeError(e);
+    }
     if (this.cleanupOnExit) liveLocal.add(this);
     if (waitUntilReady) await this.waitUntilReady();
   }
@@ -2260,7 +2269,8 @@ class CloudTransport implements Transport {
     await cloudFetch(this.conn, "POST", `/v1/machines/${this.id}/pause`, { timeoutMs: CLOUD_START_TIMEOUT_MS });
   }
 
-  async resume(waitUntilReady = true): Promise<void> {
+  async resume(interceptor?: EgressInterceptor, waitUntilReady = true): Promise<void> {
+    if (interceptor) throw new NotSupportedError("egressInterceptor is local-only.");
     await cloudFetch(this.conn, "POST", `/v1/machines/${this.id}/resume`, {
       timeoutMs: CLOUD_START_TIMEOUT_MS,
       idempotent: true,
