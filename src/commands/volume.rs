@@ -1,4 +1,4 @@
-//! Portable workspaces. VM disks keep their existing attachment semantics.
+//! Mighty Volumes. VM disks keep their existing attachment semantics.
 use anyhow::{bail, Context, Result};
 use clap::{Args, Subcommand};
 use smol_cloud::workspaces::{self, Mount, MountMode};
@@ -19,12 +19,12 @@ pub struct VolumeCmd {
 }
 #[derive(Subcommand)]
 enum Action {
-    /// Register an empty managed workspace
+    /// Register an empty managed volume
     Create { name: String },
-    /// List portable workspaces and stored bytes
+    /// List volumes and stored bytes
     #[command(alias = "list")]
     Ls,
-    /// Attach a workspace to an empty or new directory
+    /// Attach a volume to an empty or new directory
     Mount {
         name: String,
         directory: PathBuf,
@@ -33,7 +33,7 @@ enum Action {
         /// Follow published changes without requesting ownership
         #[arg(long)]
         read_only: bool,
-        /// Replicate writes to the workspace store before acknowledging them (Linux/macOS)
+        /// Replicate writes to the volume store before acknowledging them (Linux/macOS)
         #[arg(long, value_parser = ["store"], conflicts_with = "read_only")]
         replica: Option<String>,
         /// Recover an interrupted replica only after stopping the previous writer
@@ -192,7 +192,7 @@ fn detach(
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x08000000);
     }
-    let mut child = cmd.spawn().context("Starting the workspace supervisor")?;
+    let mut child = cmd.spawn().context("Starting the volume supervisor")?;
     let mut line = String::new();
     BufReader::new(child.stdout.take().unwrap()).read_line(&mut line)?;
     if !line.starts_with("Mounted ") {
