@@ -153,8 +153,9 @@ applies to clean data, so leave room for pending edits and metadata. The CLI
 keeps a local supervisor running to renew access. Use `--foreground` with a
 service manager. Mounting on another machine requests write access. Check
 `smol volume status` for `role=writer` before editing. The previous machine
-publishes pending changes and becomes a reader. Windows detaches on handoff.
-On Linux and macOS, mount with `--read-only` to follow updates without taking
+publishes pending changes and becomes a reader. On Windows, use a Mighty
+build with ProjFS reader support and a local NTFS folder.
+Mount with `--read-only` to follow updates without taking
 ownership. Use `smol volume take PATH` to request ownership again on a former
 writer. Explicit readers must remount to switch modes.
 
