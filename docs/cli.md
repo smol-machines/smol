@@ -151,13 +151,32 @@ smol volume ls
 Choose a new or empty folder. Files load as you use them. The cache target
 applies to clean data, so leave room for pending edits and metadata. The CLI
 keeps a local supervisor running to renew access. Use `--foreground` with a
-service manager. Mounting on another machine requests write access. Check
-`smol volume status` for `role=writer` before editing. The previous machine
-publishes pending changes and becomes a reader. On Windows, use a Mighty
-build with ProjFS reader support and a local NTFS folder.
-Mount with `--read-only` to follow updates without taking
-ownership. Use `smol volume take PATH` to request ownership again on a former
-writer. Explicit readers must remount to switch modes.
+service manager. A busy workspace opens read-only. Use `--require-writer` to
+fail instead, or `--read-only` to follow updates without ever requesting writes.
+Use `smol volume take PATH` on a normal mount to request a handoff. The prior
+writer publishes pending changes and becomes a reader. Check for `role=writer`
+before editing. On Windows, use a local NTFS folder with ProjFS enabled.
+
+### Parallel work
+
+Fork the last published revision for each agent. Run the first flush on the
+machine with the original writer if you need its latest edits.
+
+```bash
+smol volume flush "$HOME/project"
+smol volume fork project fix "$HOME/fix"
+# Work in the new directory, then release both writers before promotion.
+smol volume unmount "$HOME/fix"
+smol volume unmount "$HOME/project"
+smol volume branches project --json
+smol volume promote project@fix --if-id "$reviewed_id" --if-head "$reviewed_head"
+```
+
+Use the `id` and `head` from the reviewed JSON entry for both variables. Promotion
+replaces the workspace with that revision and removes the branch. If the
+workspace has advanced, both versions remain available. Mount `project@fix`
+to recover changes manually, or use `smol volume discard project@fix --if-head
+"$reviewed_head"` to drop the branch. Branches share workspace access and storage.
 
 Background uploads take time. Flush before disconnecting. If a machine loses
 connectivity, only published changes are available elsewhere. Preserve local
