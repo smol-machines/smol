@@ -20,6 +20,80 @@ pub struct Workspace {
     pub stored_bytes: u64,
 }
 
+/// An independently writable snapshot inside the same workspace.
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Branch {
+    /// User-selected name.
+    pub name: String,
+    /// Permanent identity, even if the name is reused.
+    pub id: String,
+    /// Revision of the parent at fork time.
+    pub base_revision: u64,
+    /// Current branch revision.
+    pub revision: u64,
+    /// Published snapshot digest.
+    pub head: String,
+    /// A writer or handoff currently holds the branch.
+    pub busy: bool,
+}
+impl Branch {
+    /// Bind a mount to the exact branch, not a mutable display name.
+    pub fn target(&self, workspace: &str) -> Result<String> {
+        validate(workspace)?;
+        let name = format!("{workspace}@{}", self.id);
+        target(&name)?;
+        Ok(name)
+    }
+}
+pub(crate) fn target(name: &str) -> Result<(&str, Option<&str>)> {
+    match name.split_once('@') {
+        Some((base, id))
+            if id.len() == 32
+                && id
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) =>
+        {
+            validate(base)?;
+            Ok((base, Some(id)))
+        }
+        Some(_) => Err(failure("Invalid branch ID.")),
+        None => {
+            validate(name)?;
+            Ok((name, None))
+        }
+    }
+}
+/// Route one provider message under a verified mount identity.
+pub fn broker_request(
+    target_name: &str,
+    reader: bool,
+    mut message: Option<Value>,
+) -> Result<(String, Option<Value>)> {
+    let (name, id) = target(target_name)?;
+    let path = if let Some(msg) = message.as_mut() {
+        let fields = msg
+            .as_object_mut()
+            .ok_or_else(|| failure("Invalid workspace message."))?;
+        if fields.remove("branchId") != id.map(Value::from) {
+            return Err(failure("Workspace branch identity changed."));
+        }
+        fields.remove("supportsHints");
+        match id {
+            Some(id) => format!("/v1/workspaces/{name}/branches/{id}/session"),
+            None => format!("/v1/workspaces/{name}/session"),
+        }
+    } else {
+        format!("/v1/workspaces/{name}/access?protocol=2&reader={reader}")
+    };
+    Ok((path, message))
+}
+/// The authenticated long-poll endpoint for this specific mount.
+pub fn changes_path(name: &str) -> Result<String> {
+    let (name, id) = target(name)?;
+    let query = id.map(|id| format!("?branchId={id}")).unwrap_or_default();
+    Ok(format!("/v1/workspaces/{name}/changes{query}"))
+}
 /// Keep this capability in memory only. Never print it.
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -120,6 +194,8 @@ pub struct Mount {
     child: Child,
     input: ChildStdin,
     messages: Receiver<String>,
+    writable: bool,
+    hints: bool,
 }
 impl Mount {
     /// Wait until the provider confirms the directory is mounted.
@@ -171,7 +247,11 @@ impl Mount {
         mode: &str,
         mut broker: impl FnMut(Option<Value>) -> Option<Value>,
     ) -> Result<Self> {
-        validate(name)?;
+        if mode == "managed" {
+            validate(name)?;
+        } else {
+            target(name)?;
+        }
         let mut child = helper(bundled)?
             .args([mode, name])
             .arg(path)
@@ -198,6 +278,8 @@ impl Mount {
             child,
             input,
             messages: rx,
+            writable: false,
+            hints: false,
         };
         if let Err(e) = mount.handshake(&mut broker) {
             let _ = mount.child.kill();
@@ -216,8 +298,41 @@ impl Mount {
             if msg == "ready" {
                 return Ok(());
             }
-            self.answer(msg, &mut *broker)?;
+            let mut writable = self.writable;
+            let mut hints = self.hints;
+            self.answer(msg, |mut request| {
+                if let Some(r) = request.as_mut() {
+                    hints |= r["supportsHints"] == true;
+                    if r["action"] == "acquire" {
+                        r["action"] = "resume".into();
+                    }
+                }
+                let response = broker(request)?;
+                if let Some(writer) = response["writer"].as_bool() {
+                    writable = writer;
+                }
+                Some(response)
+            })?;
+            self.writable = writable;
+            self.hints = hints;
         }
+    }
+    /// Whether the provider acquired the writer lease at mount time.
+    pub fn initially_writable(&self) -> bool {
+        self.writable
+    }
+    /// Older providers only support polling.
+    pub fn supports_hints(&self) -> bool {
+        self.hints
+    }
+    /// Wake the provider to revalidate its lease without trusting the hint.
+    pub fn changed(&mut self) -> Result<()> {
+        if self.hints {
+            self.input
+                .write_all(b"changed\n")
+                .map_err(|_| failure("Workspace provider stopped."))?;
+        }
+        Ok(())
     }
     fn answer(
         &mut self,
@@ -268,6 +383,24 @@ impl Mount {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn branch_sessions_are_bound_to_the_selected_identity() {
+        let id = "a".repeat(32);
+        let name = format!("dev@{id}");
+        let body = serde_json::json!({"branchId":id,"action":"resume"});
+        assert!(broker_request("dev", false, Some(body.clone())).is_err());
+        assert!(
+            broker_request(&name, false, Some(serde_json::json!({"action":"observe"}))).is_err()
+        );
+        let (path, data) = broker_request(&name, false, Some(body)).unwrap();
+        assert_eq!(path, format!("/v1/workspaces/dev/branches/{id}/session"));
+        assert!(data.unwrap().get("branchId").is_none());
+        assert_eq!(
+            changes_path(&name).unwrap(),
+            format!("/v1/workspaces/dev/changes?branchId={id}")
+        );
+        assert!(changes_path("foo@../bar").is_err());
+    }
     #[test]
     fn missing_bundle_never_falls_back_to_a_system_provider() {
         let dir = tempfile::tempdir().unwrap();

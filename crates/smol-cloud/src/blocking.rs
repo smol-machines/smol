@@ -330,6 +330,54 @@ impl Client {
         Ok(())
     }
 
+    /// Inspect current branch revisions.
+    pub fn workspace_branches(&self, name: &str) -> Result<Vec<crate::workspaces::Branch>> {
+        crate::workspaces::validate(name)?;
+        self.json(
+            reqwest::Method::GET,
+            &format!("/v1/workspaces/{name}/branches"),
+            Body::None,
+            REQUEST_TIMEOUT,
+        )
+    }
+    /// Fork the latest published revision without copying file contents.
+    pub fn fork_workspace(&self, name: &str, branch: &str) -> Result<crate::workspaces::Branch> {
+        crate::workspaces::validate(name)?;
+        crate::workspaces::validate(branch)?;
+        let items: Vec<crate::workspaces::Branch> = self.json(
+            reqwest::Method::POST,
+            &format!("/v1/workspaces/{name}/branches"),
+            Body::Json(serde_json::json!({"action":"fork","name":branch})),
+            REQUEST_TIMEOUT,
+        )?;
+        items
+            .into_iter()
+            .find(|b| b.name == branch)
+            .ok_or_else(|| Error::new(ErrorKind::Other, "Missing branch in response."))
+    }
+    /// Promote or discard the exact revision inspected by the caller.
+    pub fn finish_branch(
+        &self,
+        name: &str,
+        branch: &crate::workspaces::Branch,
+        promote: bool,
+    ) -> Result<()> {
+        branch.target(name)?;
+        self.send(reqwest::Method::POST,&format!("/v1/workspaces/{name}/branches"),Body::Json(serde_json::json!({
+            "action":if promote{"promote"}else{"discard"},"id":branch.id,"name":branch.name,"revision":branch.revision
+        })),REQUEST_TIMEOUT)?;
+        Ok(())
+    }
+    /// Wait for a change hint, then recheck the session for authoritative state.
+    pub fn workspace_changed(&self, name: &str) -> Result<bool> {
+        let path = crate::workspaces::changes_path(name)?;
+        self.json(
+            reqwest::Method::GET,
+            &path,
+            Body::None,
+            std::time::Duration::from_secs(12),
+        )
+    }
     /// Serve a supervised workspace request without sending account credentials to Mighty.
     pub fn workspace_message(
         &self,
@@ -337,17 +385,8 @@ impl Client {
         reader: bool,
         message: Option<serde_json::Value>,
     ) -> Result<serde_json::Value> {
-        crate::workspaces::validate(name)?;
-        let (path, body) = match message {
-            None => (
-                format!("/v1/workspaces/{name}/access?protocol=2&reader={reader}"),
-                Body::None,
-            ),
-            Some(message) => (
-                format!("/v1/workspaces/{name}/session"),
-                Body::Json(message),
-            ),
-        };
+        let (path, message) = crate::workspaces::broker_request(name, reader, message)?;
+        let body = message.map_or(Body::None, Body::Json);
         self.json(
             reqwest::Method::POST,
             &path,
@@ -355,7 +394,6 @@ impl Client {
             std::time::Duration::from_secs(15),
         )
     }
-
     /// Get temporary access to one workspace.
     pub fn workspace_grant(&self, name: &str) -> Result<crate::workspaces::Grant> {
         crate::workspaces::validate(name)?;

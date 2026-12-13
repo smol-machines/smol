@@ -6,6 +6,10 @@ use std::{
     io::{BufRead, BufReader, Write},
     path::{Path, PathBuf},
     process::{Command, Stdio},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
     time::Duration,
 };
 
@@ -24,7 +28,39 @@ enum Action {
     /// List portable workspaces and stored bytes
     #[command(alias = "list")]
     Ls,
-    /// Attach a workspace to an empty or new directory
+    /// Create an isolated writable branch and optionally mount it immediately
+    Fork {
+        name: String,
+        branch: String,
+        directory: Option<PathBuf>,
+        #[arg(long, default_value = "20GiB")]
+        cache_size: String,
+    },
+    /// Inspect branches, base revisions, immutable IDs and published heads
+    Branches {
+        name: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Replace an unchanged parent with an idle branch and retire that branch
+    Promote {
+        target: String,
+        /// Require the immutable branch ID returned by branches --json
+        #[arg(long)]
+        if_id: Option<String>,
+        #[arg(long)]
+        if_head: Option<String>,
+    },
+    /// Remove an idle branch after checking the expected snapshot
+    Discard {
+        target: String,
+        /// Require the immutable branch ID returned by branches --json
+        #[arg(long)]
+        if_id: Option<String>,
+        #[arg(long)]
+        if_head: String,
+    },
+    /// Mount NAME or NAME@BRANCH, following read-only if another writer is active
     Mount {
         name: String,
         directory: PathBuf,
@@ -33,6 +69,11 @@ enum Action {
         /// Follow published changes without requesting ownership
         #[arg(long)]
         read_only: bool,
+        /// Fail instead of following an existing writer
+        #[arg(long, conflicts_with = "read_only")]
+        require_writer: bool,
+        #[arg(long, hide = true)]
+        branch_id: Option<String>,
         /// Stay attached to the terminal (for service managers)
         #[arg(long)]
         foreground: bool,
@@ -62,6 +103,51 @@ impl VolumeCmd {
                     println!("{}\t{}", item.name, item.stored_bytes)
                 }
             }
+            Action::Fork {
+                name,
+                branch,
+                directory,
+                cache_size,
+            } => {
+                let b = client(tenant)?.fork_workspace(&name, &branch)?;
+                let display = format!("{name}@{branch}");
+                println!("Forked {display} from revision {}", b.base_revision);
+                if let Some(dir) = directory {
+                    return detach(
+                        &display,
+                        &dir,
+                        &cache_size,
+                        tenant,
+                        false,
+                        true,
+                        Some(&b.id),
+                    );
+                }
+            }
+            Action::Branches { name, json } => {
+                let list = client(tenant)?.workspace_branches(&name)?;
+                if json {
+                    println!("{}", serde_json::to_string(&list)?);
+                } else {
+                    println!("BRANCH\tBASE\tREVISION\tBUSY\tHEAD");
+                    for b in list {
+                        println!(
+                            "{}@{}\t{}\t{}\t{}\t{}",
+                            name, b.name, b.base_revision, b.revision, b.busy, b.head
+                        );
+                    }
+                }
+            }
+            Action::Promote {
+                target,
+                if_head,
+                if_id,
+            } => finish(tenant, &target, if_id.as_deref(), if_head.as_deref(), true)?,
+            Action::Discard {
+                target,
+                if_head,
+                if_id,
+            } => finish(tenant, &target, if_id.as_deref(), Some(&if_head), false)?,
             Action::Mount {
                 name,
                 directory,
@@ -69,13 +155,52 @@ impl VolumeCmd {
                 read_only,
                 foreground,
                 supervisor,
+                require_writer,
+                branch_id,
             } => {
-                workspaces::validate(&name)?;
-                if !foreground {
-                    return detach(&name, &directory, &cache_size, tenant, read_only);
+                let (workspace, branch) = parse_target(&name)?;
+                if branch_id.is_some() && (!supervisor || branch.is_none()) {
+                    bail!("Unexpected branch identity");
                 }
-                let mut mount = match start(&name, &directory, &cache_size, tenant, read_only) {
-                    Ok(mount) => mount,
+                if !foreground {
+                    return detach(
+                        &name,
+                        &directory,
+                        &cache_size,
+                        tenant,
+                        read_only,
+                        require_writer,
+                        None,
+                    );
+                }
+                let started = (|| -> Result<_> {
+                    let cloud = client(tenant)?;
+                    let target = if let Some(b) = branch {
+                        let info = find(&cloud, workspace, b)?;
+                        if branch_id.as_ref().is_some_and(|id| id != &info.id) {
+                            bail!("Branch was replaced before mounting.");
+                        }
+                        info.target(workspace)?
+                    } else {
+                        name.clone()
+                    };
+                    let mut busy = false;
+                    let mount =
+                        Mount::attach(None, &target, &directory, &cache_size, read_only, |msg| {
+                            let response = cloud.workspace_message(&target, read_only, msg).ok()?;
+                            if require_writer && response["writer"] == false {
+                                busy = true;
+                                return None;
+                            }
+                            Some(response)
+                        });
+                    if busy {
+                        bail!("Workspace is busy. Use a separate branch or mount read-only.");
+                    }
+                    Ok((mount?, target, cloud))
+                })();
+                let (mut mount, target, cloud) = match started {
+                    Ok(data) => data,
                     Err(e) => {
                         if supervisor {
                             println!("error {e}")
@@ -83,17 +208,23 @@ impl VolumeCmd {
                         return Err(e);
                     }
                 };
-                println!(
-                    "Mounted {name} at {}. Check smol volume status for write access.",
-                    directory.display()
-                );
+                let access = if mount.initially_writable() {
+                    "writer"
+                } else {
+                    "read-only"
+                };
+                println!("Mounted {name} at {} ({access})", directory.display());
                 std::io::stdout().flush()?;
-                while mount.service(|msg| {
-                    client(tenant)
-                        .ok()?
-                        .workspace_message(&name, read_only, msg)
-                        .ok()
-                })? {
+                let hints = mount
+                    .supports_hints()
+                    .then(|| watch(cloud.clone(), target.clone()));
+                while mount.service(|msg| cloud.workspace_message(&target, read_only, msg).ok())? {
+                    if hints
+                        .as_ref()
+                        .is_some_and(|rx| rx.swap(false, Ordering::AcqRel))
+                    {
+                        mount.changed()?;
+                    }
                     std::thread::sleep(Duration::from_millis(100));
                 }
             }
@@ -118,13 +249,76 @@ fn client(tenant: Option<&str>) -> Result<smol_cloud::blocking::Client> {
         None => Ok(api),
     }
 }
-fn start(name: &str, dir: &Path, cache: &str, tenant: Option<&str>, reader: bool) -> Result<Mount> {
-    let cloud = client(tenant)?;
-    Ok(Mount::attach(None, name, dir, cache, reader, |msg| {
-        cloud.workspace_message(name, reader, msg).ok()
-    })?)
+fn parse_target(name: &str) -> Result<(&str, Option<&str>)> {
+    if let Some((workspace, branch)) = name.split_once('@') {
+        workspaces::validate(workspace)?;
+        workspaces::validate(branch)?;
+        Ok((workspace, Some(branch)))
+    } else {
+        workspaces::validate(name)?;
+        Ok((name, None))
+    }
 }
-fn detach(name: &str, dir: &Path, cache: &str, tenant: Option<&str>, reader: bool) -> Result<()> {
+fn find(c: &smol_cloud::blocking::Client, name: &str, branch: &str) -> Result<workspaces::Branch> {
+    c.workspace_branches(name)?
+        .into_iter()
+        .find(|b| b.name == branch)
+        .context("Branch does not exist")
+}
+fn finish(
+    tenant: Option<&str>,
+    target: &str,
+    id: Option<&str>,
+    expected: Option<&str>,
+    promote: bool,
+) -> Result<()> {
+    let (name, branch) = parse_target(target)?;
+    let c = client(tenant)?;
+    let info = find(&c, name, branch.context("Expected NAME@BRANCH")?)?;
+    if id.is_some_and(|id| id != info.id) {
+        bail!("Branch was replaced. Inspect the new branch before retrying.");
+    }
+    if expected.is_some_and(|h| h != info.head) {
+        bail!("Branch head changed. Inspect the latest revision before retrying.");
+    }
+    if info.busy {
+        bail!("Unmount the branch writer first.");
+    }
+    c.finish_branch(name, &info, promote)?;
+    if promote {
+        println!("Promoted {target} to {name}")
+    } else {
+        println!("Discarded {target}")
+    }
+    Ok(())
+}
+fn watch(cloud: smol_cloud::blocking::Client, name: String) -> Arc<AtomicBool> {
+    let flag = Arc::new(AtomicBool::new(false));
+    let receiver = Arc::downgrade(&flag);
+    std::thread::spawn(move || {
+        while receiver.strong_count() > 0 {
+            match cloud.workspace_changed(&name) {
+                Ok(true) => {
+                    if let Some(flag) = receiver.upgrade() {
+                        flag.store(true, Ordering::Release);
+                    }
+                }
+                Ok(false) => {}
+                Err(_) => std::thread::sleep(Duration::from_secs(5)),
+            }
+        }
+    });
+    flag
+}
+fn detach(
+    name: &str,
+    dir: &Path,
+    cache: &str,
+    tenant: Option<&str>,
+    reader: bool,
+    require_writer: bool,
+    branch_id: Option<&str>,
+) -> Result<()> {
     let mut cmd = Command::new(std::env::current_exe()?);
     cmd.args(["volume", "mount", name])
         .arg(dir)
@@ -132,6 +326,12 @@ fn detach(name: &str, dir: &Path, cache: &str, tenant: Option<&str>, reader: boo
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
+    if require_writer {
+        cmd.arg("--require-writer");
+    }
+    if let Some(id) = branch_id {
+        cmd.args(["--branch-id", id]);
+    }
     if reader {
         cmd.arg("--read-only");
     }
@@ -158,4 +358,19 @@ fn detach(name: &str, dir: &Path, cache: &str, tenant: Option<&str>, reader: boo
     }
     print!("{line}");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn validates_both_parts_before_requesting_access() {
+        assert_eq!(
+            parse_target("build@job-1").unwrap(),
+            ("build", Some("job-1"))
+        );
+        for bad in ["build@", "@job", "a@b@c", "build@../job", "build/other"] {
+            assert!(parse_target(bad).is_err());
+        }
+    }
 }
