@@ -308,22 +308,22 @@ impl Client {
         )
     }
 
-    /// List the active account's volumes.
-    pub fn workspaces(&self) -> Result<Vec<crate::workspaces::Workspace>> {
+    /// List the active account's filesystem volumes.
+    pub fn filesystem_volumes(&self) -> Result<Vec<crate::filesystem::FilesystemVolume>> {
         self.json(
             reqwest::Method::GET,
-            "/v1/workspaces",
+            "/v1/volumes/filesystem",
             Body::None,
             REQUEST_TIMEOUT,
         )
     }
 
-    /// Register an empty volume.
-    pub fn create_workspace(&self, name: &str) -> Result<()> {
-        crate::workspaces::validate(name)?;
+    /// Register an empty filesystem volume.
+    pub fn create_filesystem_volume(&self, name: &str) -> Result<()> {
+        crate::filesystem::validate(name)?;
         self.send(
             reqwest::Method::POST,
-            "/v1/workspaces",
+            "/v1/volumes/filesystem",
             Body::Json(serde_json::json!({"name":name})),
             REQUEST_TIMEOUT,
         )?;
@@ -331,20 +331,20 @@ impl Client {
     }
 
     /// Serve a supervised volume request without sending account credentials to Mighty.
-    pub fn workspace_message(
+    pub fn filesystem_message(
         &self,
         name: &str,
         reader: bool,
         message: Option<serde_json::Value>,
     ) -> Result<serde_json::Value> {
-        crate::workspaces::validate(name)?;
+        crate::filesystem::validate(name)?;
         let (path, body) = match message {
             None => (
-                format!("/v1/workspaces/{name}/access?protocol=2&reader={reader}"),
+                format!("/v1/volumes/filesystem/{name}/access?protocol=2&reader={reader}"),
                 Body::None,
             ),
             Some(message) => (
-                format!("/v1/workspaces/{name}/session"),
+                format!("/v1/volumes/filesystem/{name}/session"),
                 Body::Json(message),
             ),
         };
@@ -356,12 +356,12 @@ impl Client {
         )
     }
 
-    /// Get temporary access to one workspace.
-    pub fn workspace_grant(&self, name: &str) -> Result<crate::workspaces::Grant> {
-        crate::workspaces::validate(name)?;
+    /// Get temporary access to one filesystem volume.
+    pub fn filesystem_grant(&self, name: &str) -> Result<crate::filesystem::Grant> {
+        crate::filesystem::validate(name)?;
         self.json(
             reqwest::Method::POST,
-            &format!("/v1/workspaces/{name}/access"),
+            &format!("/v1/volumes/filesystem/{name}/access?protocol=2"),
             Body::None,
             REQUEST_TIMEOUT,
         )
@@ -2381,29 +2381,51 @@ mod tests {
     }
 
     #[test]
-    fn portable_workspace_registration_listing_and_grant() {
-        let (url, seen) = scripted_server(vec![
-            ("201 Created", "", ""),
-            ("200 OK", "", r#"[{"name":"dev","storedBytes":42}]"#),
-            (
-                "200 OK",
-                "",
-                r#"{"bucket":"test","prefix":"a/data/dev/","accessToken":"grant","expiresIn":300}"#,
-            ),
-        ]);
+    fn filesystem_volume_routes() {
+        let (url, seen) = scripted_routes(
+            &[
+                "POST /v1/volumes/filesystem",
+                "GET /v1/volumes/filesystem",
+                "POST /v1/volumes/filesystem/dev/access?protocol=2",
+                "POST /v1/volumes/filesystem/dev/access?protocol=2&reader=true",
+                "POST /v1/volumes/filesystem/dev/session",
+            ],
+            vec![
+                ("201 Created", "", ""),
+                ("200 OK", "", r#"[{"name":"dev","storedBytes":42}]"#),
+                (
+                    "200 OK",
+                    "",
+                    r#"{"bucket":"test","prefix":"a/data/dev/","accessToken":"grant","expiresIn":300}"#,
+                ),
+                ("200 OK", "", "{}"),
+                ("200 OK", "", "{}"),
+            ],
+        );
         let client = Client::new(Credentials::new(url, "test")).unwrap();
-        assert!(client.workspace_grant("../dev").is_err());
-        client.create_workspace("dev").unwrap();
-        let items = client.workspaces().unwrap();
+        assert!(client.filesystem_grant("../dev").is_err());
+        client.create_filesystem_volume("dev").unwrap();
+        let items = client.filesystem_volumes().unwrap();
         assert_eq!(items[0].stored_bytes, 42);
-        assert!(client.workspace_grant("dev").is_ok());
-        assert_eq!(seen.load(std::sync::atomic::Ordering::SeqCst), 3);
+        assert!(client.filesystem_grant("dev").is_ok());
+        client.filesystem_message("dev", true, None).unwrap();
+        client
+            .filesystem_message("dev", false, Some(serde_json::json!({"action":"observe"})))
+            .unwrap();
+        assert_eq!(seen.load(std::sync::atomic::Ordering::SeqCst), 5);
     }
 
     /// A server that answers each request with the next canned response
     /// (status line, extra headers, body), repeating the last one. Returns its
     /// URL and how many requests it has seen.
     fn scripted_server(
+        responses: Vec<(&'static str, &'static str, &'static str)>,
+    ) -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+        scripted_routes(&[], responses)
+    }
+
+    fn scripted_routes(
+        routes: &'static [&'static str],
         responses: Vec<(&'static str, &'static str, &'static str)>,
     ) -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
         use std::io::{Read, Write};
@@ -2414,9 +2436,16 @@ mod tests {
         std::thread::spawn(move || {
             for stream in listener.incoming() {
                 let mut stream = stream.unwrap();
-                let mut request = vec![0_u8; 8192];
-                let _ = stream.read(&mut request);
                 let n = count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                if let Some(route) = routes.get(n) {
+                    let mut line = String::new();
+                    std::io::BufRead::read_line(&mut std::io::BufReader::new(&stream), &mut line)
+                        .unwrap();
+                    assert_eq!(line.trim_end(), format!("{route} HTTP/1.1"));
+                } else {
+                    let mut request = vec![0_u8; 8192];
+                    let _ = stream.read(&mut request);
+                }
                 let (status, headers, body) = responses[n.min(responses.len() - 1)];
                 let _ = write!(
                     stream,

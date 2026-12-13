@@ -1,7 +1,7 @@
 //! Mighty Volumes. VM disks keep their existing attachment semantics.
 use anyhow::{bail, Context, Result};
 use clap::{Args, Subcommand};
-use smol_cloud::workspaces::{self, Mount, MountMode};
+use smol_cloud::filesystem::{self, Mount, MountMode};
 use std::{
     io::{BufRead, BufReader, Write},
     path::{Path, PathBuf},
@@ -59,12 +59,12 @@ impl VolumeCmd {
         let tenant = self.tenant.as_deref();
         match self.command {
             Action::Create { name } => {
-                client(tenant)?.create_workspace(&name)?;
+                client(tenant)?.create_filesystem_volume(&name)?;
                 println!("Created {name}");
             }
             Action::Ls => {
                 println!("NAME\tSTORED BYTES");
-                for item in client(tenant)?.workspaces()? {
+                for item in client(tenant)?.filesystem_volumes()? {
                     println!("{}\t{}", item.name, item.stored_bytes)
                 }
             }
@@ -78,7 +78,7 @@ impl VolumeCmd {
                 foreground,
                 supervisor,
             } => {
-                workspaces::validate(&name)?;
+                filesystem::validate(&name)?;
                 let mode = if recover_replica {
                     MountMode::RecoverReplica
                 } else if replica.is_some() {
@@ -108,21 +108,21 @@ impl VolumeCmd {
                 while mount.service(|msg| {
                     client(tenant)
                         .ok()?
-                        .workspace_message(&name, read_only, msg)
+                        .filesystem_message(&name, read_only, msg)
                         .ok()
                 })? {
                     std::thread::sleep(Duration::from_millis(100));
                 }
             }
             Action::Status { directory } => {
-                println!("{}", workspaces::control("status", &directory)?)
+                println!("{}", filesystem::control("status", &directory)?)
             }
-            Action::Take { directory } => println!("{}", workspaces::control("take", &directory)?),
+            Action::Take { directory } => println!("{}", filesystem::control("take", &directory)?),
             Action::Flush { directory } => {
-                println!("{}", workspaces::control("flush", &directory)?)
+                println!("{}", filesystem::control("flush", &directory)?)
             }
             Action::Unmount { directory } => {
-                println!("{}", workspaces::control("unmount", &directory)?)
+                println!("{}", filesystem::control("unmount", &directory)?)
             }
         }
         Ok(())
@@ -151,7 +151,7 @@ fn start(
         mode,
         |msg| {
             cloud
-                .workspace_message(name, mode == MountMode::Reader, msg)
+                .filesystem_message(name, mode == MountMode::Reader, msg)
                 .ok()
         },
     )?)

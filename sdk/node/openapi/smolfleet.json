@@ -11111,17 +11111,17 @@
         ]
       }
     },
-    "/v1/volumes": {
+    "/v1/volumes/block": {
       "get": {
         "tags": [
           "volumes"
         ],
-        "summary": "List volumes.",
-        "description": "Returns every persistent volume in the caller's tenant. Requires a valid API key for the tenant; no specific scope.",
-        "operationId": "volume_list",
+        "summary": "List block volumes.",
+        "description": "Returns every persistent block volume in the caller's tenant. Requires volume:read.",
+        "operationId": "block_volume_list",
         "responses": {
           "200": {
-            "description": "List volumes",
+            "description": "List block volumes",
             "content": {
               "application/json": {
                 "schema": {
@@ -11184,9 +11184,9 @@
         "tags": [
           "volumes"
         ],
-        "summary": "Create a volume.",
-        "description": "Creates a persistent volume that can be mounted into machines. Requires a valid API key for the tenant; no specific scope.",
-        "operationId": "volume_create",
+        "summary": "Create a block volume.",
+        "description": "Creates a persistent block volume that can be mounted into machines. Requires volume:create.",
+        "operationId": "block_volume_create",
         "requestBody": {
           "content": {
             "application/json": {
@@ -11256,14 +11256,14 @@
         ]
       }
     },
-    "/v1/volumes/{id}": {
+    "/v1/volumes/block/{id}": {
       "get": {
         "tags": [
           "volumes"
         ],
-        "summary": "Get a volume.",
-        "description": "Returns one volume's configuration and attachment state. Requires a valid API key for the tenant; no specific scope.",
-        "operationId": "volume_get",
+        "summary": "Get a block volume.",
+        "description": "Returns one volume's configuration and attachment state. Requires volume:read.",
+        "operationId": "block_volume_get",
         "parameters": [
           {
             "name": "id",
@@ -11347,9 +11347,9 @@
         "tags": [
           "volumes"
         ],
-        "summary": "Delete a volume.",
-        "description": "Removes an unattached volume and its data. Requires a valid API key for the tenant; no specific scope.",
-        "operationId": "volume_delete",
+        "summary": "Delete a block volume.",
+        "description": "Removes an unattached volume and its data. Requires volume:delete.",
+        "operationId": "block_volume_delete",
         "parameters": [
           {
             "name": "id",
@@ -11407,6 +11407,450 @@
           },
           "500": {
             "description": "Internal error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ApiKeyAuth": []
+          }
+        ]
+      }
+    },
+    "/v1/volumes/filesystem": {
+      "get": {
+        "tags": [
+          "volumes"
+        ],
+        "summary": "List Mighty filesystem volumes.",
+        "description": "Returns registered names and stored bytes including retained history. Requires volume:read.",
+        "operationId": "filesystem_list",
+        "responses": {
+          "200": {
+            "description": "Registered volumes",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/FilesystemVolume"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing permission",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Volumes disabled",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Storage unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ApiKeyAuth": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "volumes"
+        ],
+        "summary": "Register a filesystem volume.",
+        "description": "Reserves the name in the selected account. The first mount initializes the volume. Requires volume:read and volume:create.",
+        "operationId": "filesystem_create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateFilesystemVolume"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Volume created"
+          },
+          "400": {
+            "description": "Invalid volume name",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing permission",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Volumes disabled",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Volume already exists",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Storage unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ApiKeyAuth": []
+          }
+        ]
+      }
+    },
+    "/v1/volumes/filesystem/{name}/access": {
+      "post": {
+        "tags": [
+          "volumes"
+        ],
+        "summary": "Request filesystem volume access.",
+        "description": "Returns short-lived access for one registered volume. Do not store the response. Requires volume:read and, for writable mounts, volume:create.",
+        "operationId": "filesystem_access",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "description": "Volume name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "protocol",
+            "in": "query",
+            "description": "Use protocol 2 for fenced mounts",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "reader",
+            "in": "query",
+            "description": "Request read-only access",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Temporary access",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FilesystemGrant"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing permission",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Volume unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Storage unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ApiKeyAuth": []
+          }
+        ]
+      }
+    },
+    "/v1/volumes/filesystem/{name}/session": {
+      "post": {
+        "tags": [
+          "volumes"
+        ],
+        "summary": "Coordinate a filesystem volume mount.",
+        "description": "Observe the published snapshot, request ownership, renew a lease, publish conditionally or release after draining writes. Only observation permits volume:read without volume:create.",
+        "operationId": "filesystem_session",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "description": "Volume name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FilesystemSession"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Current mount state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FilesystemState"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing permission",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Volume unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Writer or revision changed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Storage unavailable",
             "content": {
               "application/json": {
                 "schema": {
@@ -12422,6 +12866,17 @@
           }
         }
       },
+      "CreateFilesystemVolume": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          }
+        }
+      },
       "CreateMachineRequest": {
         "type": "object",
         "required": [
@@ -12743,7 +13198,7 @@
               "string",
               "null"
             ],
-            "description": "Low-level storage backend override (`\"local\"` | `\"pd\"`). Prefer `durable`;\nthis is for power users and takes precedence when set. Unknown values are\nrejected by the handler."
+            "description": "Storage backend override (`\"local\"` | `\"pd\"` | `\"mighty\"`); takes\nprecedence over `durable` when set. `\"mighty\"` keeps the volume in the\nplatform's volume store instead of on a node or a cloud disk: it is\ndurable, pins no node (a machine that mounts it runs wherever there is\nroom), and stores only what is written. Refused with 422 where the\ndeployment does not offer it. Unknown values are rejected."
           },
           "durable": {
             "type": [
@@ -13035,6 +13490,130 @@
           },
           "message": {
             "type": "string"
+          }
+        }
+      },
+      "FilesystemAction": {
+        "type": "string",
+        "enum": [
+          "resume",
+          "observe",
+          "acquire",
+          "renew",
+          "publish",
+          "release"
+        ]
+      },
+      "FilesystemGrant": {
+        "type": "object",
+        "description": "Short-lived volume access. Never log or persist this response.",
+        "required": [
+          "bucket",
+          "prefix",
+          "accessToken",
+          "expiresIn"
+        ],
+        "properties": {
+          "accessToken": {
+            "type": "string"
+          },
+          "bucket": {
+            "type": "string"
+          },
+          "expiresIn": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "prefix": {
+            "type": "string"
+          }
+        }
+      },
+      "FilesystemSession": {
+        "type": "object",
+        "required": [
+          "action",
+          "session",
+          "bucket",
+          "prefix",
+          "revision"
+        ],
+        "properties": {
+          "action": {
+            "$ref": "#/components/schemas/FilesystemAction"
+          },
+          "bucket": {
+            "type": "string"
+          },
+          "head": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "prefix": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "session": {
+            "type": "string"
+          }
+        }
+      },
+      "FilesystemState": {
+        "type": "object",
+        "required": [
+          "revision",
+          "head",
+          "writer",
+          "handoff",
+          "waiting",
+          "validSeconds"
+        ],
+        "properties": {
+          "handoff": {
+            "type": "boolean"
+          },
+          "head": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "validSeconds": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "waiting": {
+            "type": "boolean"
+          },
+          "writer": {
+            "type": "boolean"
+          }
+        }
+      },
+      "FilesystemVolume": {
+        "type": "object",
+        "required": [
+          "name",
+          "storedBytes"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "storedBytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
           }
         }
       },
@@ -15498,7 +16077,8 @@
             "type": "string"
           },
           "nodeId": {
-            "type": "string"
+            "type": "string",
+            "description": "The node whose disk holds the volume. Empty for a volume kept in the\nvolume store, which is on no node and follows its machine to any."
           },
           "sizeGb": {
             "type": "integer",
