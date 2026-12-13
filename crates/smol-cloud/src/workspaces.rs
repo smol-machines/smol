@@ -48,15 +48,16 @@ pub fn validate(name: &str) -> Result<()> {
     }
 }
 
-fn helper() -> Result<Command> {
+fn helper(bundled: Option<&Path>) -> Result<Command> {
     let exe = if cfg!(windows) {
         "mighty.exe"
     } else {
         "mighty"
     };
     let sibling = std::env::current_exe().ok().map(|p| p.with_file_name(exe));
-    let path = std::env::var_os("SMOL_MIGHTY_BIN")
-        .map(PathBuf::from)
+    let path = bundled
+        .map(Path::to_path_buf)
+        .or_else(|| std::env::var_os("SMOL_MIGHTY_BIN").map(PathBuf::from))
         .or_else(|| {
             sibling
                 .into_iter()
@@ -91,10 +92,15 @@ fn helper() -> Result<Command> {
 
 /// Query or control a local mount even after logout.
 pub fn control(action: &str, directory: &Path) -> Result<String> {
+    control_with(None, action, directory)
+}
+
+/// Use a packaged provider when supplied, without searching PATH or the environment.
+pub fn control_with(bundled: Option<&Path>, action: &str, directory: &Path) -> Result<String> {
     if !matches!(action, "status" | "flush" | "unmount") {
         return Err(failure("Unknown mount action."));
     }
-    let output = helper()?
+    let output = helper(bundled)?
         .args(["drive", action])
         .arg(directory)
         .stdin(Stdio::null())
@@ -117,8 +123,18 @@ pub struct Mount {
 impl Mount {
     /// Wait until the provider confirms the directory is mounted.
     pub fn start(name: &str, path: &Path, cache: &str, grant: Grant) -> Result<Self> {
+        Self::start_with(None, name, path, cache, grant)
+    }
+    /// Use the host application’s bundled Mighty binary when available.
+    pub fn start_with(
+        bundled: Option<&Path>,
+        name: &str,
+        path: &Path,
+        cache: &str,
+        grant: Grant,
+    ) -> Result<Self> {
         validate(name)?;
-        let mut child = helper()?
+        let mut child = helper(bundled)?
             .args(["managed", name])
             .arg(path)
             .arg(cache)
@@ -198,6 +214,14 @@ impl Mount {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn missing_bundle_never_falls_back_to_a_system_provider() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(helper(Some(&dir.path().join("missing"))).is_err());
+        let provider = dir.path().join("provider");
+        std::fs::write(&provider, []).unwrap();
+        assert_eq!(helper(Some(&provider)).unwrap().get_program(), provider);
+    }
     #[test]
     fn names_are_single_components() {
         for bad in ["", "-n", "../a", "a/b", "a?b", "%2f", "A", "a b"] {
