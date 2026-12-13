@@ -1,6 +1,7 @@
 //! Portable mounts shared by the CLI and desktop. Only short-lived
 //! workspace capabilities travel to the provider over an anonymous pipe.
 use crate::{Error, ErrorKind, Result};
+use serde_json::Value;
 use std::{
     io::{BufRead, BufReader, Write},
     path::{Path, PathBuf},
@@ -97,7 +98,7 @@ pub fn control(action: &str, directory: &Path) -> Result<String> {
 
 /// Use a packaged provider when supplied, without searching PATH or the environment.
 pub fn control_with(bundled: Option<&Path>, action: &str, directory: &Path) -> Result<String> {
-    if !matches!(action, "status" | "flush" | "unmount") {
+    if !matches!(action, "status" | "flush" | "unmount" | "take") {
         return Err(failure("Unknown mount action."));
     }
     let output = helper(bundled)?
@@ -133,9 +134,46 @@ impl Mount {
         cache: &str,
         grant: Grant,
     ) -> Result<Self> {
+        let mut first = Some(grant);
+        Self::spawn(bundled, name, path, cache, "managed", |_| {
+            serde_json::to_value(first.take()?).ok()
+        })
+    }
+
+    /// Start a mobile workspace and service control-plane requests until ready.
+    /// None requests a storage grant. Some carries a lease operation for this workspace.
+    pub fn attach(
+        bundled: Option<&Path>,
+        name: &str,
+        path: &Path,
+        cache: &str,
+        reader: bool,
+        broker: impl FnMut(Option<Value>) -> Option<Value>,
+    ) -> Result<Self> {
+        Self::spawn(
+            bundled,
+            name,
+            path,
+            cache,
+            if reader {
+                "managed-reader"
+            } else {
+                "managed-mobile"
+            },
+            broker,
+        )
+    }
+    fn spawn(
+        bundled: Option<&Path>,
+        name: &str,
+        path: &Path,
+        cache: &str,
+        mode: &str,
+        mut broker: impl FnMut(Option<Value>) -> Option<Value>,
+    ) -> Result<Self> {
         validate(name)?;
         let mut child = helper(bundled)?
-            .args(["managed", name])
+            .args([mode, name])
             .arg(path)
             .arg(cache)
             .stdin(Stdio::piped())
@@ -161,27 +199,41 @@ impl Mount {
             input,
             messages: rx,
         };
-        let result = (|| {
-            mount.expect("grant")?;
-            mount.reply(Some(grant))?;
-            mount.expect("ready")
-        })();
-        if let Err(e) = result {
+        if let Err(e) = mount.handshake(&mut broker) {
             let _ = mount.child.kill();
             let _ = mount.child.wait();
             return Err(e);
         }
         Ok(mount)
     }
-    fn expect(&self, event: &str) -> Result<()> {
-        match self.messages.recv_timeout(Duration::from_secs(65)) {
-            Ok(msg) if msg == event => Ok(()),
-            _ => Err(failure(
-                "Mount failed. Check the Mighty version, folder, operating system permissions and storage access.",
-            )),
+    fn handshake(&mut self, broker: &mut impl FnMut(Option<Value>) -> Option<Value>) -> Result<()> {
+        let start = std::time::Instant::now();
+        loop {
+            let timeout = Duration::from_secs(90)
+                .checked_sub(start.elapsed())
+                .ok_or_else(|| failure("Workspace mount timed out."))?;
+            let msg=self.messages.recv_timeout(timeout).map_err(|_|failure("Mount failed. Check the Mighty version, permissions, network and pending edits."))?;
+            if msg == "ready" {
+                return Ok(());
+            }
+            self.answer(msg, &mut *broker)?;
         }
     }
-    fn reply(&mut self, grant: Option<Grant>) -> Result<()> {
+    fn answer(
+        &mut self,
+        msg: String,
+        mut broker: impl FnMut(Option<Value>) -> Option<Value>,
+    ) -> Result<()> {
+        let request = if msg == "grant" {
+            None
+        } else {
+            Some(
+                msg.strip_prefix("session ")
+                    .and_then(|s| serde_json::from_str(s).ok())
+                    .ok_or_else(|| failure("Unexpected provider message."))?,
+            )
+        };
+        let grant = broker(request);
         let mut line =
             serde_json::to_vec(&grant).map_err(|_| failure("Invalid workspace grant."))?;
         line.push(b'\n');
@@ -191,6 +243,11 @@ impl Mount {
     }
     /// Service a pending renewal. Returns false when the provider exits.
     pub fn poll(&mut self, renew: impl FnOnce() -> Option<Grant>) -> Result<bool> {
+        let mut renew = Some(renew);
+        self.service(|_| serde_json::to_value(renew.take()?()?).ok())
+    }
+    /// Service grants and ownership requests for a mobile mount.
+    pub fn service(&mut self, broker: impl FnMut(Option<Value>) -> Option<Value>) -> Result<bool> {
         if let Some(status) = self
             .child
             .try_wait()
@@ -203,10 +260,7 @@ impl Mount {
             };
         }
         if let Ok(message) = self.messages.try_recv() {
-            if message != "grant" {
-                return Err(failure("Unexpected mount response."));
-            }
-            self.reply(renew())?;
+            self.answer(message, broker)?;
         }
         Ok(true)
     }

@@ -151,8 +151,15 @@ smol volume ls
 Choose a new or empty folder. Files load as you use them. The cache target
 applies to clean data, so leave room for pending edits and metadata. The CLI
 keeps a local supervisor running to renew access. Use `--foreground` with a
-service manager. Stop writers and wait for a successful unmount before mounting
-on another machine with the same account. If publishing fails, preserve local
-state and reconnect before moving. Stored bytes include previous versions.
+service manager. Mounting on another machine requests write access. Check
+`smol volume status` for `role=writer` before editing. The previous machine
+publishes pending changes and becomes a reader. Windows detaches on handoff.
+On Linux and macOS, mount with `--read-only` to follow updates without taking
+ownership. Use `smol volume take PATH` to request ownership again on a former
+writer. Explicit readers must remount to switch modes.
+
+Background uploads take time. Flush before disconnecting. If a machine loses
+connectivity, only published changes are available elsewhere. Preserve local
+state to recover unpublished edits. Stored bytes include previous versions.
 
 Use this for a portable directory. Machine disk attachments are managed separately.

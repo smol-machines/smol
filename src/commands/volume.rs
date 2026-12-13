@@ -30,6 +30,9 @@ enum Action {
         directory: PathBuf,
         #[arg(long, default_value = "20GiB")]
         cache_size: String,
+        /// Follow published changes without requesting ownership
+        #[arg(long)]
+        read_only: bool,
         /// Stay attached to the terminal (for service managers)
         #[arg(long)]
         foreground: bool,
@@ -38,6 +41,8 @@ enum Action {
     },
     /// Show the state of this local mount
     Status { directory: PathBuf },
+    /// Ask the current writer to publish and transfer ownership
+    Take { directory: PathBuf },
     /// Publish pending edits
     Flush { directory: PathBuf },
     /// Publish and detach
@@ -61,14 +66,15 @@ impl VolumeCmd {
                 name,
                 directory,
                 cache_size,
+                read_only,
                 foreground,
                 supervisor,
             } => {
                 workspaces::validate(&name)?;
                 if !foreground {
-                    return detach(&name, &directory, &cache_size, tenant);
+                    return detach(&name, &directory, &cache_size, tenant, read_only);
                 }
-                let mut mount = match start(&name, &directory, &cache_size, tenant) {
+                let mut mount = match start(&name, &directory, &cache_size, tenant, read_only) {
                     Ok(mount) => mount,
                     Err(e) => {
                         if supervisor {
@@ -77,15 +83,24 @@ impl VolumeCmd {
                         return Err(e);
                     }
                 };
-                println!("Mounted {name} at {}", directory.display());
+                println!(
+                    "Mounted {name} at {}. Check smol volume status for write access.",
+                    directory.display()
+                );
                 std::io::stdout().flush()?;
-                while mount.poll(|| client(tenant).ok()?.workspace_grant(&name).ok())? {
-                    std::thread::sleep(Duration::from_millis(250));
+                while mount.service(|msg| {
+                    client(tenant)
+                        .ok()?
+                        .workspace_message(&name, read_only, msg)
+                        .ok()
+                })? {
+                    std::thread::sleep(Duration::from_millis(100));
                 }
             }
             Action::Status { directory } => {
                 println!("{}", workspaces::control("status", &directory)?)
             }
+            Action::Take { directory } => println!("{}", workspaces::control("take", &directory)?),
             Action::Flush { directory } => {
                 println!("{}", workspaces::control("flush", &directory)?)
             }
@@ -103,11 +118,13 @@ fn client(tenant: Option<&str>) -> Result<smol_cloud::blocking::Client> {
         None => Ok(api),
     }
 }
-fn start(name: &str, dir: &Path, cache: &str, tenant: Option<&str>) -> Result<Mount> {
-    let grant = client(tenant)?.workspace_grant(name)?;
-    Ok(Mount::start(name, dir, cache, grant)?)
+fn start(name: &str, dir: &Path, cache: &str, tenant: Option<&str>, reader: bool) -> Result<Mount> {
+    let cloud = client(tenant)?;
+    Ok(Mount::attach(None, name, dir, cache, reader, |msg| {
+        cloud.workspace_message(name, reader, msg).ok()
+    })?)
 }
-fn detach(name: &str, dir: &Path, cache: &str, tenant: Option<&str>) -> Result<()> {
+fn detach(name: &str, dir: &Path, cache: &str, tenant: Option<&str>, reader: bool) -> Result<()> {
     let mut cmd = Command::new(std::env::current_exe()?);
     cmd.args(["volume", "mount", name])
         .arg(dir)
@@ -115,6 +132,9 @@ fn detach(name: &str, dir: &Path, cache: &str, tenant: Option<&str>) -> Result<(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
+    if reader {
+        cmd.arg("--read-only");
+    }
     if let Some(id) = tenant {
         cmd.arg("--tenant").arg(id);
     }
