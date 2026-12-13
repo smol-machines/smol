@@ -102,7 +102,7 @@ pub fn control_with(bundled: Option<&Path>, action: &str, directory: &Path) -> R
         return Err(failure("Unknown mount action."));
     }
     let output = helper(bundled)?
-        .args(["drive", action])
+        .args(["volume", action])
         .arg(directory)
         .stdin(Stdio::null())
         .output()
