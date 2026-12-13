@@ -308,7 +308,7 @@ impl Client {
         )
     }
 
-    /// List the active account's portable workspaces.
+    /// List the active account's volumes.
     pub fn workspaces(&self) -> Result<Vec<crate::workspaces::Workspace>> {
         self.json(
             reqwest::Method::GET,
@@ -318,7 +318,7 @@ impl Client {
         )
     }
 
-    /// Register an empty workspace.
+    /// Register an empty volume.
     pub fn create_workspace(&self, name: &str) -> Result<()> {
         crate::workspaces::validate(name)?;
         self.send(
@@ -330,7 +330,7 @@ impl Client {
         Ok(())
     }
 
-    /// Serve a supervised workspace request without sending account credentials to Mighty.
+    /// Serve a supervised volume request without sending account credentials to Mighty.
     pub fn workspace_message(
         &self,
         name: &str,

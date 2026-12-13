@@ -67,7 +67,7 @@ enum Commands {
     /// Manage machines on the smolfleet cloud (deploy, ls, rm, scale, shell)
     Cloud(commands::cloud::CloudCmd),
 
-    /// Mount and manage portable Smol Cloud workspaces
+    /// Mount and manage Mighty Volumes on Smol Cloud
     Volume(commands::volume::VolumeCmd),
 
     /// Manage CLI configuration

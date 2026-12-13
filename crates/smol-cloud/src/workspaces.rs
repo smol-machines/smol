@@ -1,5 +1,5 @@
-//! Portable mounts shared by the CLI and desktop. Only short-lived
-//! workspace capabilities travel to the provider over an anonymous pipe.
+//! Mighty Volumes shared by the CLI and desktop. Only short-lived
+//! volume capabilities travel to the provider over an anonymous pipe.
 use crate::{Error, ErrorKind, Result};
 use serde_json::Value;
 use std::{
@@ -10,7 +10,7 @@ use std::{
     time::Duration,
 };
 
-/// Portable storage in one account.
+/// A volume registered to one account.
 #[derive(Clone, Debug, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Workspace {
@@ -115,7 +115,7 @@ pub fn control_with(bundled: Option<&Path>, action: &str, directory: &Path) -> R
     Ok(String::from_utf8_lossy(&output.stdout).trim().into())
 }
 
-/// Access and durability policy for a coordinated workspace.
+/// Access and durability policy for a coordinated volume.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum MountMode {
     /// Request ownership and publish in the background.
@@ -168,8 +168,8 @@ impl Mount {
         })
     }
 
-    /// Start a mobile workspace and service control-plane requests until ready.
-    /// None requests a storage grant. Some carries a lease operation for this workspace.
+    /// Start a volume and service control-plane requests until ready.
+    /// None requests a storage grant. Some carries a lease operation for this volume.
     pub fn attach(
         bundled: Option<&Path>,
         name: &str,
@@ -244,7 +244,7 @@ impl Mount {
         loop {
             let timeout = Duration::from_secs(90)
                 .checked_sub(start.elapsed())
-                .ok_or_else(|| failure("Workspace mount timed out."))?;
+                .ok_or_else(|| failure("Volume mount timed out."))?;
             let msg=self.messages.recv_timeout(timeout).map_err(|_|failure("Mount failed. Check the Mighty version, permissions, network and pending edits."))?;
             if msg == "ready" {
                 return Ok(());
@@ -267,12 +267,11 @@ impl Mount {
             )
         };
         let grant = broker(request);
-        let mut line =
-            serde_json::to_vec(&grant).map_err(|_| failure("Invalid workspace grant."))?;
+        let mut line = serde_json::to_vec(&grant).map_err(|_| failure("Invalid volume grant."))?;
         line.push(b'\n');
         self.input
             .write_all(&line)
-            .map_err(|_| failure("Workspace provider stopped."))
+            .map_err(|_| failure("Volume provider stopped."))
     }
     /// Service a pending renewal. Returns false when the provider exits.
     pub fn poll(&mut self, renew: impl FnOnce() -> Option<Grant>) -> Result<bool> {
@@ -284,12 +283,14 @@ impl Mount {
         if let Some(status) = self
             .child
             .try_wait()
-            .map_err(|_| failure("Cannot check workspace provider."))?
+            .map_err(|_| failure("Cannot check volume provider."))?
         {
             return if status.success() {
                 Ok(false)
             } else {
-                Err(failure("Workspace provider stopped. Reopen the same workspace and directory to recover."))
+                Err(failure(
+                    "Volume provider stopped. Reopen the same volume and directory to recover.",
+                ))
             };
         }
         if let Ok(message) = self.messages.try_recv() {

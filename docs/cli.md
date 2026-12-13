@@ -132,9 +132,9 @@ permission to exec, connect, or expect the workload to respond.
 > This reference is a map of the command surface; for authoritative flags and
 > defaults always use `smol <command> --help`.
 
-## Portable workspaces
+## Mighty Volumes
 
-With managed workspaces enabled on your account, sign in and mount a folder.
+With Mighty Volumes enabled on your account, sign in and mount a folder.
 Install the managed version of Mighty alongside `smol`, on your PATH, or set
 `SMOL_MIGHTY_BIN` to its absolute path. No bucket credentials are needed.
 
@@ -160,12 +160,12 @@ ownership. Use `smol volume take PATH` to request ownership again on a former
 writer. Explicit readers must remount to switch modes.
 
 On Linux and macOS, add `--replica store` on the first mount of a new
-workspace to synchronously replicate edits. This adds network latency.
+volume to synchronously replicate edits. This adds network latency.
 Upgrade every Mighty provider to a version with managed replica support
 before enabling it. Use the same flag on every mount. Only one writer can
 attach, so unmount before moving machines. If the writer crashed, confirm
 it has stopped and retry with both `--replica store` and `--recover-replica`.
-Replicated workspaces cannot be mounted by ordinary or read-only clients.
+Replicated volumes cannot be mounted by ordinary or read-only clients.
 
 Background uploads take time. Flush before disconnecting. If a machine loses
 connectivity, only published changes are available elsewhere. Preserve local
