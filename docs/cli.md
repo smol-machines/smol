@@ -131,3 +131,28 @@ permission to exec, connect, or expect the workload to respond.
 
 > This reference is a map of the command surface; for authoritative flags and
 > defaults always use `smol <command> --help`.
+
+## Portable workspaces
+
+With managed workspaces enabled on your account, sign in and mount a folder.
+Install the managed version of Mighty alongside `smol`, on your PATH, or set
+`SMOL_MIGHTY_BIN` to its absolute path. No bucket credentials are needed.
+
+```bash
+smol auth login
+smol volume create project
+smol volume mount project "$HOME/project" --cache-size 20GiB
+smol volume status "$HOME/project"
+smol volume flush "$HOME/project"
+smol volume unmount "$HOME/project"
+smol volume ls
+```
+
+Choose a new or empty folder. Files load as you use them. The cache target
+applies to clean data, so leave room for pending edits and metadata. The CLI
+keeps a local supervisor running to renew access. Use `--foreground` with a
+service manager. Stop writers and wait for a successful unmount before mounting
+on another machine with the same account. If publishing fails, preserve local
+state and reconnect before moving. Stored bytes include previous versions.
+
+Use this for a portable directory. Machine disk attachments are managed separately.
