@@ -1,7 +1,7 @@
 //! Portable workspaces. VM disks keep their existing attachment semantics.
 use anyhow::{bail, Context, Result};
 use clap::{Args, Subcommand};
-use smol_cloud::workspaces::{self, Mount};
+use smol_cloud::workspaces::{self, Mount, MountMode};
 use std::{
     io::{BufRead, BufReader, Write},
     path::{Path, PathBuf},
@@ -33,6 +33,12 @@ enum Action {
         /// Follow published changes without requesting ownership
         #[arg(long)]
         read_only: bool,
+        /// Replicate writes to the workspace store before acknowledging them (Linux/macOS)
+        #[arg(long, value_parser = ["store"], conflicts_with = "read_only")]
+        replica: Option<String>,
+        /// Recover an interrupted replica only after stopping the previous writer
+        #[arg(long, requires = "replica")]
+        recover_replica: bool,
         /// Stay attached to the terminal (for service managers)
         #[arg(long)]
         foreground: bool,
@@ -67,14 +73,25 @@ impl VolumeCmd {
                 directory,
                 cache_size,
                 read_only,
+                replica,
+                recover_replica,
                 foreground,
                 supervisor,
             } => {
                 workspaces::validate(&name)?;
+                let mode = if recover_replica {
+                    MountMode::RecoverReplica
+                } else if replica.is_some() {
+                    MountMode::Replicated
+                } else if read_only {
+                    MountMode::Reader
+                } else {
+                    MountMode::Writer
+                };
                 if !foreground {
-                    return detach(&name, &directory, &cache_size, tenant, read_only);
+                    return detach(&name, &directory, &cache_size, tenant, mode);
                 }
-                let mut mount = match start(&name, &directory, &cache_size, tenant, read_only) {
+                let mut mount = match start(&name, &directory, &cache_size, tenant, mode) {
                     Ok(mount) => mount,
                     Err(e) => {
                         if supervisor {
@@ -118,13 +135,34 @@ fn client(tenant: Option<&str>) -> Result<smol_cloud::blocking::Client> {
         None => Ok(api),
     }
 }
-fn start(name: &str, dir: &Path, cache: &str, tenant: Option<&str>, reader: bool) -> Result<Mount> {
+fn start(
+    name: &str,
+    dir: &Path,
+    cache: &str,
+    tenant: Option<&str>,
+    mode: MountMode,
+) -> Result<Mount> {
     let cloud = client(tenant)?;
-    Ok(Mount::attach(None, name, dir, cache, reader, |msg| {
-        cloud.workspace_message(name, reader, msg).ok()
-    })?)
+    Ok(Mount::attach_with_mode(
+        None,
+        name,
+        dir,
+        cache,
+        mode,
+        |msg| {
+            cloud
+                .workspace_message(name, mode == MountMode::Reader, msg)
+                .ok()
+        },
+    )?)
 }
-fn detach(name: &str, dir: &Path, cache: &str, tenant: Option<&str>, reader: bool) -> Result<()> {
+fn detach(
+    name: &str,
+    dir: &Path,
+    cache: &str,
+    tenant: Option<&str>,
+    mode: MountMode,
+) -> Result<()> {
     let mut cmd = Command::new(std::env::current_exe()?);
     cmd.args(["volume", "mount", name])
         .arg(dir)
@@ -132,7 +170,13 @@ fn detach(name: &str, dir: &Path, cache: &str, tenant: Option<&str>, reader: boo
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
-    if reader {
+    if matches!(mode, MountMode::Replicated | MountMode::RecoverReplica) {
+        cmd.args(["--replica", "store"]);
+        if mode == MountMode::RecoverReplica {
+            cmd.arg("--recover-replica");
+        }
+    }
+    if mode == MountMode::Reader {
         cmd.arg("--read-only");
     }
     if let Some(id) = tenant {

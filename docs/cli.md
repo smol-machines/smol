@@ -159,6 +159,14 @@ Mount with `--read-only` to follow updates without taking
 ownership. Use `smol volume take PATH` to request ownership again on a former
 writer. Explicit readers must remount to switch modes.
 
+On Linux and macOS, add `--replica store` on the first mount of a new
+workspace to synchronously replicate edits. This adds network latency.
+Upgrade every Mighty provider to a version with managed replica support
+before enabling it. Use the same flag on every mount. Only one writer can
+attach, so unmount before moving machines. If the writer crashed, confirm
+it has stopped and retry with both `--replica store` and `--recover-replica`.
+Replicated workspaces cannot be mounted by ordinary or read-only clients.
+
 Background uploads take time. Flush before disconnecting. If a machine loses
 connectivity, only published changes are available elsewhere. Preserve local
 state to recover unpublished edits. Stored bytes include previous versions.
