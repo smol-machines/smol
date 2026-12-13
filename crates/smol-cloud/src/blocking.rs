@@ -330,6 +330,32 @@ impl Client {
         Ok(())
     }
 
+    /// Serve a supervised workspace request without sending account credentials to Mighty.
+    pub fn workspace_message(
+        &self,
+        name: &str,
+        reader: bool,
+        message: Option<serde_json::Value>,
+    ) -> Result<serde_json::Value> {
+        crate::workspaces::validate(name)?;
+        let (path, body) = match message {
+            None => (
+                format!("/v1/workspaces/{name}/access?protocol=2&reader={reader}"),
+                Body::None,
+            ),
+            Some(message) => (
+                format!("/v1/workspaces/{name}/session"),
+                Body::Json(message),
+            ),
+        };
+        self.json(
+            reqwest::Method::POST,
+            &path,
+            body,
+            std::time::Duration::from_secs(15),
+        )
+    }
+
     /// Get temporary access to one workspace.
     pub fn workspace_grant(&self, name: &str) -> Result<crate::workspaces::Grant> {
         crate::workspaces::validate(name)?;
