@@ -13,7 +13,7 @@ use std::{
 /// A volume registered to one account.
 #[derive(Clone, Debug, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Workspace {
+pub struct FilesystemVolume {
     /// Stable name within the account.
     pub name: String,
     /// Stored object bytes across all versions.
