@@ -67,6 +67,9 @@ enum Commands {
     /// Manage machines on the smolfleet cloud (deploy, ls, rm, scale, shell)
     Cloud(commands::cloud::CloudCmd),
 
+    /// Mount and manage portable Smol Cloud workspaces
+    Volume(commands::volume::VolumeCmd),
+
     /// Manage CLI configuration
     Config(commands::config::ConfigCmd),
 
@@ -262,6 +265,7 @@ fn main() {
         Commands::Registry(cmd) => cmd.run(),
         Commands::Auth(cmd) => cmd.run(),
         Commands::Cloud(cmd) => cmd.run(),
+        Commands::Volume(cmd) => cmd.run(),
         Commands::Config(cmd) => cmd.run(),
         Commands::Rollout(cmd) => cmd.run(),
         Commands::BootVmOwned { config, token } => {

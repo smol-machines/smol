@@ -308,6 +308,39 @@ impl Client {
         )
     }
 
+    /// List the active account's portable workspaces.
+    pub fn workspaces(&self) -> Result<Vec<crate::workspaces::Workspace>> {
+        self.json(
+            reqwest::Method::GET,
+            "/v1/workspaces",
+            Body::None,
+            REQUEST_TIMEOUT,
+        )
+    }
+
+    /// Register an empty workspace.
+    pub fn create_workspace(&self, name: &str) -> Result<()> {
+        crate::workspaces::validate(name)?;
+        self.send(
+            reqwest::Method::POST,
+            "/v1/workspaces",
+            Body::Json(serde_json::json!({"name":name})),
+            REQUEST_TIMEOUT,
+        )?;
+        Ok(())
+    }
+
+    /// Get temporary access to one workspace.
+    pub fn workspace_grant(&self, name: &str) -> Result<crate::workspaces::Grant> {
+        crate::workspaces::validate(name)?;
+        self.json(
+            reqwest::Method::POST,
+            &format!("/v1/workspaces/{name}/access"),
+            Body::None,
+            REQUEST_TIMEOUT,
+        )
+    }
+
     /// Every machine in the account.
     pub fn machines(&self) -> Result<Vec<Machine>> {
         self.json(
@@ -2319,6 +2352,26 @@ mod tests {
         assert_eq!(rejected.load(std::sync::atomic::Ordering::SeqCst), 1);
         assert_eq!(client.credentials().api_key(), "jwt-new");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn portable_workspace_registration_listing_and_grant() {
+        let (url, seen) = scripted_server(vec![
+            ("201 Created", "", ""),
+            ("200 OK", "", r#"[{"name":"dev","storedBytes":42}]"#),
+            (
+                "200 OK",
+                "",
+                r#"{"bucket":"test","prefix":"a/data/dev/","accessToken":"grant","expiresIn":300}"#,
+            ),
+        ]);
+        let client = Client::new(Credentials::new(url, "test")).unwrap();
+        assert!(client.workspace_grant("../dev").is_err());
+        client.create_workspace("dev").unwrap();
+        let items = client.workspaces().unwrap();
+        assert_eq!(items[0].stored_bytes, 42);
+        assert!(client.workspace_grant("dev").is_ok());
+        assert_eq!(seen.load(std::sync::atomic::Ordering::SeqCst), 3);
     }
 
     /// A server that answers each request with the next canned response

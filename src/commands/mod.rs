@@ -2,6 +2,7 @@ pub mod auth;
 pub mod auth_status;
 pub mod checkpoint;
 pub mod cloud;
+pub mod volume;
 pub mod common;
 pub mod config;
 pub mod cp;

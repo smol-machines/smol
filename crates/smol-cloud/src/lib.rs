@@ -35,6 +35,8 @@ pub mod credentials;
 pub mod error;
 pub mod resumable;
 pub mod types;
+#[cfg(feature = "blocking")]
+pub mod workspaces;
 
 pub use credentials::{CliSession, Credentials, DEFAULT_BASE_URL};
 pub use error::{body_sentence, Error, ErrorKind, Result};
