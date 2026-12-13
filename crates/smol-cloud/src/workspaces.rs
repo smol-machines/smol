@@ -115,6 +115,34 @@ pub fn control_with(bundled: Option<&Path>, action: &str, directory: &Path) -> R
     Ok(String::from_utf8_lossy(&output.stdout).trim().into())
 }
 
+/// Access and durability policy for a coordinated workspace.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum MountMode {
+    /// Request ownership and publish in the background.
+    Writer,
+    /// Follow published snapshots without requesting ownership.
+    Reader,
+    /// Require exclusive ownership and a synchronous store replica.
+    Replicated,
+    /// Replay an interrupted replica only after stopping the previous writer.
+    RecoverReplica,
+}
+
+impl MountMode {
+    fn provider(self) -> Result<&'static str> {
+        match self {
+            Self::Reader => Ok("managed-reader"),
+            Self::Writer => Ok("managed-mobile"),
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            Self::Replicated => Ok("managed-replicated"),
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            Self::RecoverReplica => Ok("managed-recover"),
+            #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+            _ => Err(failure("Managed replication requires Linux or macOS.")),
+        }
+    }
+}
+
 /// Keep the handle alive to service credential requests.
 pub struct Mount {
     child: Child,
@@ -150,18 +178,23 @@ impl Mount {
         reader: bool,
         broker: impl FnMut(Option<Value>) -> Option<Value>,
     ) -> Result<Self> {
-        Self::spawn(
-            bundled,
-            name,
-            path,
-            cache,
-            if reader {
-                "managed-reader"
-            } else {
-                "managed-mobile"
-            },
-            broker,
-        )
+        let mode = if reader {
+            MountMode::Reader
+        } else {
+            MountMode::Writer
+        };
+        Self::attach_with_mode(bundled, name, path, cache, mode, broker)
+    }
+    /// Start a mobile mount without falling back to a weaker durability policy.
+    pub fn attach_with_mode(
+        bundled: Option<&Path>,
+        name: &str,
+        path: &Path,
+        cache: &str,
+        mode: MountMode,
+        broker: impl FnMut(Option<Value>) -> Option<Value>,
+    ) -> Result<Self> {
+        Self::spawn(bundled, name, path, cache, mode.provider()?, broker)
     }
     fn spawn(
         bundled: Option<&Path>,
@@ -275,6 +308,21 @@ mod tests {
         let provider = dir.path().join("provider");
         std::fs::write(&provider, []).unwrap();
         assert_eq!(helper(Some(&provider)).unwrap().get_program(), provider);
+    }
+    #[test]
+    fn provider_modes_are_distinct() {
+        assert_eq!(MountMode::Writer.provider().unwrap(), "managed-mobile");
+        assert_eq!(MountMode::Reader.provider().unwrap(), "managed-reader");
+        for (mode, expected) in [
+            (MountMode::Replicated, "managed-replicated"),
+            (MountMode::RecoverReplica, "managed-recover"),
+        ] {
+            if cfg!(any(target_os = "linux", target_os = "macos")) {
+                assert_eq!(mode.provider().unwrap(), expected);
+            } else {
+                assert!(mode.provider().is_err());
+            }
+        }
     }
     #[test]
     fn names_are_single_components() {
