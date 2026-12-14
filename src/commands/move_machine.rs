@@ -84,11 +84,8 @@ impl MoveCmd {
         } else {
             had_network(&artifact)
         };
-        let image = record
-            .image
-            .as_deref()
-            .filter(|image| registry_image(image));
-        let moved = upload_and_resume(&client, &artifact, name, image, &cloud_name, net);
+        let image = cloud_image(&record);
+        let moved = upload_and_resume(&client, &artifact, name, image.as_deref(), &cloud_name, net);
         let (checkpoint_id, machine_id) = match moved {
             Ok(ids) => ids,
             Err(error) if !self.keep_local => {
@@ -155,16 +152,21 @@ fn upload_and_resume(
     Ok((checkpoint.id, machine.id))
 }
 
+/// The image to name to the cloud, chosen as a checkpoint records it: a machine
+/// whose image the host fetched boots a `local:` copy, so its registry origin
+/// is named instead.
+fn cloud_image(record: &smolvm::config::VmRecord) -> Option<String> {
+    record
+        .host_fetched_origin()
+        .or_else(|| record.image.clone())
+        .filter(|image| registry_image(image))
+}
+
 /// Whether the cloud can pull `image`: a registry reference, not a local
-/// archive or rootfs directory the machine was created from.
+/// archive, rootfs directory or resolved local source.
 fn registry_image(image: &str) -> bool {
-    !(image == "-"
-        || image.starts_with('/')
-        || image.starts_with("./")
-        || image.starts_with("../")
-        || [".tar", ".tar.gz", ".tgz"]
-            .iter()
-            .any(|suffix| image.ends_with(suffix)))
+    use smolvm::data::image_source::{classify, is_local_ref, ImageSource};
+    !is_local_ref(image) && matches!(classify(image), ImageSource::Registry(_))
 }
 
 /// Whether the checkpointed machine had network access, from its manifest.
@@ -178,15 +180,41 @@ fn had_network(artifact: &std::path::Path) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::registry_image;
+    use super::{cloud_image, registry_image};
+    use smolvm::config::VmRecord;
 
     #[test]
     fn only_registry_images_are_named_to_the_cloud() {
         for image in ["alpine", "python:3.12-alpine", "ghcr.io/org/app@sha256:ab"] {
             assert!(registry_image(image), "{image}");
         }
-        for image in ["-", "./app.tar", "../rootfs/", "/abs/img.tgz", "img.tar.gz"] {
+        for image in [
+            "-",
+            "./app.tar",
+            "../rootfs/",
+            "/abs/img.tgz",
+            "img.tar.gz",
+            "local:fb22a65e",
+            "local-dir:/srv/rootfs",
+        ] {
             assert!(!registry_image(image), "{image}");
         }
+    }
+
+    // A machine with no network boots a copy the host fetched; naming that copy
+    // made the cloud refuse every move of such a machine.
+    #[test]
+    fn a_host_fetched_image_is_named_by_its_registry_origin() {
+        let mut record = VmRecord::new("m".into(), 1, 512, vec![], vec![], false);
+        record.image = Some("alpine:latest".into());
+        assert_eq!(cloud_image(&record).as_deref(), Some("alpine:latest"));
+        record.pin_host_fetched_image("local:fb22a65e".into(), "sha256:aa".into());
+        assert_eq!(
+            cloud_image(&record).as_deref(),
+            Some("alpine:latest@sha256:aa")
+        );
+        record.image = Some("local:fb22a65e".into());
+        record.image_origin = Some("./app.tar".into());
+        assert_eq!(cloud_image(&record), None);
     }
 }
