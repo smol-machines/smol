@@ -141,10 +141,14 @@ impl VolumeCmd {
                         return Err(e);
                     }
                 };
-                println!(
-                    "Mounted {name} at {}. Check smol volume status for write access.",
-                    directory.display()
-                );
+                if shared {
+                    println!("Mounted {name} at {}. Use smol volume reload to see other writers' commits.", directory.display());
+                } else {
+                    println!(
+                        "Mounted {name} at {}. Check smol volume status for write access.",
+                        directory.display()
+                    );
+                }
                 std::io::stdout().flush()?;
                 while mount
                     .service(|msg| client(tenant).ok()?.mount_message(&name, mode, msg).ok())?

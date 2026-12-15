@@ -135,10 +135,15 @@ fn run_control(
         .map_err(|_| failure("Could not start Mighty."))?;
     if !output.status.success() {
         let message = String::from_utf8_lossy(&output.stderr);
-        if message.contains("shared conflict at ")
-            || matches!(action, "reload" | "commit") && !message.trim().is_empty()
-        {
-            return Err(failure(message.trim()));
+        let message = message.trim().trim_start_matches("Error: ");
+        if message.contains("shared conflict at ") {
+            return Err(failure(&message.replace(
+                "run mighty reload DIRECTORY",
+                "run smol volume reload DIRECTORY",
+            )));
+        }
+        if matches!(action, "reload" | "commit") && !message.is_empty() {
+            return Err(failure(message));
         }
         return Err(failure(
             "Check the mount path and connection. Pending writes may still need a flush.",
