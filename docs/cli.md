@@ -148,6 +148,27 @@ smol volume unmount "$HOME/project"
 smol volume ls
 ```
 
+For accounts with shared volumes enabled, Linux FUSE writers can work in
+parallel. Install a Mighty build with the `managed-shared` provider on each
+host. Shared names are separate from ordinary volumes.
+
+```bash
+smol volume create builds --shared       # once per account
+smol volume ls --shared
+smol volume mount builds ./work --shared # on each Linux host
+smol volume commit ./work                # publish now
+smol volume reload ./work                # after closing files on the receiving host
+smol volume unmount ./work
+```
+
+Each writer sees a private view and attempts to publish every five seconds.
+Use separate directories for independent outputs. A conflicting edit keeps
+the entire commit private. Close files and run
+`smol volume reload ./work --keep-private` to save the rejected snapshot
+and refresh the mount. Use the returned hash with
+`smol volume checkout builds HASH ./recovered` to export the file contents
+into a new directory. This export omits ownership, directory modes and extended attributes.
+
 Choose a new or empty folder. Files load as you use them. The cache target
 applies to clean data, so leave room for pending edits and metadata. The CLI
 keeps a local supervisor running to renew access. Use `--foreground` with a

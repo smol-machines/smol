@@ -308,6 +308,54 @@ impl Client {
         )
     }
 
+    /// List only the dedicated shared filesystem namespace.
+    pub fn shared_volumes(&self) -> Result<Vec<crate::filesystem::FilesystemVolume>> {
+        self.json(
+            reqwest::Method::GET,
+            "/v1/volumes/shared",
+            Body::None,
+            REQUEST_TIMEOUT,
+        )
+    }
+
+    /// Register a shared filesystem without acquiring an exclusive lease.
+    pub fn create_shared_volume(&self, name: &str) -> Result<()> {
+        crate::filesystem::validate_shared(name)?;
+        self.send(
+            reqwest::Method::POST,
+            "/v1/volumes/shared",
+            Body::Json(serde_json::json!({"name":name})),
+            REQUEST_TIMEOUT,
+        )?;
+        Ok(())
+    }
+
+    /// Shared mounts only request scoped grants. Never forward lease operations.
+    pub fn mount_message(
+        &self,
+        name: &str,
+        mode: crate::filesystem::MountMode,
+        message: Option<serde_json::Value>,
+    ) -> Result<serde_json::Value> {
+        use crate::filesystem::MountMode;
+        if mode != MountMode::Shared {
+            return self.filesystem_message(name, mode == MountMode::Reader, message);
+        }
+        crate::filesystem::validate_shared(name)?;
+        if message.is_some() {
+            return Err(crate::Error::new(
+                crate::ErrorKind::Other,
+                "Shared mounts do not use leases.",
+            ));
+        }
+        self.json(
+            reqwest::Method::POST,
+            &format!("/v1/volumes/shared/{name}/access?protocol=3"),
+            Body::None,
+            std::time::Duration::from_secs(15),
+        )
+    }
+
     /// List the active account's filesystem volumes.
     pub fn filesystem_volumes(&self) -> Result<Vec<crate::filesystem::FilesystemVolume>> {
         self.json(
@@ -2378,6 +2426,34 @@ mod tests {
         assert_eq!(rejected.load(std::sync::atomic::Ordering::SeqCst), 1);
         assert_eq!(client.credentials().api_key(), "jwt-new");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn shared_volume_routes() {
+        use crate::filesystem::MountMode;
+        let (url, seen) = scripted_routes(
+            &[
+                "POST /v1/volumes/shared",
+                "GET /v1/volumes/shared",
+                "POST /v1/volumes/shared/dev/access?protocol=3",
+            ],
+            vec![
+                ("201 Created", "", ""),
+                ("200 OK", "", "[]"),
+                ("200 OK", "", "{}"),
+            ],
+        );
+        let client = Client::new(Credentials::new(url, "test")).unwrap();
+        assert!(client.create_shared_volume(&"x".repeat(58)).is_err());
+        assert!(client
+            .mount_message("dev", MountMode::Shared, Some(serde_json::json!({})))
+            .is_err());
+        client.create_shared_volume("dev").unwrap();
+        assert!(client.shared_volumes().unwrap().is_empty());
+        client
+            .mount_message("dev", MountMode::Shared, None)
+            .unwrap();
+        assert_eq!(seen.load(std::sync::atomic::Ordering::SeqCst), 3);
     }
 
     #[test]
