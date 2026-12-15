@@ -149,7 +149,7 @@ smol volume ls
 ```
 
 For accounts with shared volumes enabled, Linux FUSE writers can work in
-parallel. Install a Mighty build with the `managed-shared` provider on each
+parallel. Install the protocol 4 `mighty-client` helper beside `smol` on each
 host. Shared names are separate from ordinary volumes.
 
 ```bash
@@ -157,6 +157,7 @@ smol volume create builds --shared       # once per account
 smol volume ls --shared
 smol volume mount builds ./work --shared # on each Linux host
 smol volume commit ./work                # publish now
+smol volume snapshot builds              # pin the published revision and print its ID
 smol volume reload ./work                # after closing files on the receiving host
 smol volume unmount ./work
 ```

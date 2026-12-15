@@ -65,6 +65,8 @@ enum Action {
     Flush { directory: PathBuf },
     /// Publish a shared writer's changes now
     Commit { directory: PathBuf },
+    /// Pin the latest published shared revision and print its snapshot ID
+    Snapshot { name: String },
     /// Export a saved shared snapshot into a new local directory
     Checkout {
         name: String,
@@ -163,6 +165,7 @@ impl VolumeCmd {
                 directory,
                 keep_private,
             } => println!("{}", filesystem::reload(&directory, keep_private)?),
+            Action::Snapshot { name } => println!("{}", client(tenant)?.shared_snapshot(&name)?),
             Action::Checkout {
                 name,
                 snapshot,

@@ -330,7 +330,7 @@ impl Client {
         Ok(())
     }
 
-    /// Shared mounts only request scoped grants. Never forward lease operations.
+    /// Route shared publication separately from exclusive writer leases.
     pub fn mount_message(
         &self,
         name: &str,
@@ -342,18 +342,47 @@ impl Client {
             return self.filesystem_message(name, mode == MountMode::Reader, message);
         }
         crate::filesystem::validate_shared(name)?;
-        if message.is_some() {
-            return Err(crate::Error::new(
-                crate::ErrorKind::Other,
-                "Shared mounts do not use leases.",
-            ));
-        }
+        let (route, body) = match message {
+            None => ("access?protocol=4", Body::None),
+            Some(msg)
+                if matches!(
+                    msg["request"]["action"].as_str(),
+                    Some("open" | "commit" | "pin" | "snapshot")
+                ) =>
+            {
+                ("coordinate", Body::Json(msg))
+            }
+            _ => {
+                return Err(crate::Error::new(
+                    crate::ErrorKind::Other,
+                    "Invalid shared volume request.",
+                ))
+            }
+        };
         self.json(
             reqwest::Method::POST,
-            &format!("/v1/volumes/shared/{name}/access?protocol=3"),
-            Body::None,
+            &format!("/v1/volumes/shared/{name}/{route}"),
+            body,
             std::time::Duration::from_secs(15),
         )
+    }
+
+    /// Pin the published revision. No local mount or payload transfer is required.
+    pub fn shared_snapshot(&self, name: &str) -> Result<String> {
+        use crate::filesystem::MountMode;
+        let grant = self.mount_message(name, MountMode::Shared, None)?;
+        let result = self.mount_message(
+            name,
+            MountMode::Shared,
+            Some(serde_json::json!({
+                "bucket":grant["bucket"],"prefix":grant["prefix"],"request":{"action":"snapshot"}
+            })),
+        )?;
+        result["snapshot"]
+            .as_str()
+            .filter(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+            .map(str::to_owned)
+            .ok_or_else(|| crate::Error::new(crate::ErrorKind::Other, "Invalid snapshot reply."))
     }
 
     /// List the active account's filesystem volumes.
@@ -2435,12 +2464,18 @@ mod tests {
             &[
                 "POST /v1/volumes/shared",
                 "GET /v1/volumes/shared",
-                "POST /v1/volumes/shared/dev/access?protocol=3",
+                "POST /v1/volumes/shared/dev/access?protocol=4",
+                "POST /v1/volumes/shared/dev/coordinate",
             ],
             vec![
                 ("201 Created", "", ""),
                 ("200 OK", "", "[]"),
-                ("200 OK", "", "{}"),
+                ("200 OK", "", r#"{"bucket":"bucket","prefix":"a/"}"#),
+                (
+                    "200 OK",
+                    "",
+                    r#"{"snapshot":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}"#,
+                ),
             ],
         );
         let client = Client::new(Credentials::new(url, "test")).unwrap();
@@ -2450,10 +2485,8 @@ mod tests {
             .is_err());
         client.create_shared_volume("dev").unwrap();
         assert!(client.shared_volumes().unwrap().is_empty());
-        client
-            .mount_message("dev", MountMode::Shared, None)
-            .unwrap();
-        assert_eq!(seen.load(std::sync::atomic::Ordering::SeqCst), 3);
+        assert_eq!(client.shared_snapshot("dev").unwrap(), "a".repeat(64));
+        assert_eq!(seen.load(std::sync::atomic::Ordering::SeqCst), 4);
     }
 
     #[test]

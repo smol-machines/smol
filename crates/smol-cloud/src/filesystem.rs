@@ -63,7 +63,14 @@ fn helper(bundled: Option<&Path>) -> Result<Command> {
     } else {
         "mighty"
     };
-    let sibling = std::env::current_exe().ok().map(|p| p.with_file_name(exe));
+    let sibling = std::env::current_exe().ok().map(|p| {
+        let client = p.with_file_name(format!("mighty-client{}", std::env::consts::EXE_SUFFIX));
+        if client.is_file() {
+            client
+        } else {
+            p.with_file_name(exe)
+        }
+    });
     let path = bundled
         .map(Path::to_path_buf)
         .or_else(|| std::env::var_os("SMOL_MIGHTY_BIN").map(PathBuf::from))
@@ -210,7 +217,7 @@ impl Mount {
     }
 
     /// Start a volume and service control-plane requests until ready.
-    /// None requests a storage grant. Some carries a lease operation for this volume.
+    /// None requests a storage grant. Some carries a lease or shared revision request for this volume.
     pub fn attach(
         bundled: Option<&Path>,
         name: &str,
