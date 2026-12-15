@@ -49,6 +49,14 @@ pub fn validate(name: &str) -> Result<()> {
     }
 }
 
+pub(crate) fn validate_shared(name: &str) -> Result<()> {
+    validate(name)?;
+    if name.len() > 57 {
+        return Err(failure("Shared volume names allow up to 57 characters."));
+    }
+    Ok(())
+}
+
 fn helper(bundled: Option<&Path>) -> Result<Command> {
     let exe = if cfg!(windows) {
         "mighty.exe"
@@ -98,16 +106,40 @@ pub fn control(action: &str, directory: &Path) -> Result<String> {
 
 /// Use a packaged provider when supplied, without searching PATH or the environment.
 pub fn control_with(bundled: Option<&Path>, action: &str, directory: &Path) -> Result<String> {
-    if !matches!(action, "status" | "flush" | "unmount" | "take") {
+    run_control(bundled, action, directory, false)
+}
+
+/// Save a rejected private snapshot before refreshing a shared mount.
+pub fn reload(directory: &Path, keep_private: bool) -> Result<String> {
+    run_control(None, "reload", directory, keep_private)
+}
+
+fn run_control(
+    bundled: Option<&Path>,
+    action: &str,
+    directory: &Path,
+    keep_private: bool,
+) -> Result<String> {
+    if !matches!(
+        action,
+        "status" | "flush" | "unmount" | "take" | "commit" | "reload"
+    ) {
         return Err(failure("Unknown mount action."));
     }
     let output = helper(bundled)?
         .args(["volume", action])
         .arg(directory)
+        .args(keep_private.then_some("--keep-private"))
         .stdin(Stdio::null())
         .output()
         .map_err(|_| failure("Could not start Mighty."))?;
     if !output.status.success() {
+        let message = String::from_utf8_lossy(&output.stderr);
+        if message.contains("shared conflict at ")
+            || matches!(action, "reload" | "commit") && !message.trim().is_empty()
+        {
+            return Err(failure(message.trim()));
+        }
         return Err(failure(
             "Check the mount path and connection. Pending writes may still need a flush.",
         ));
@@ -118,6 +150,8 @@ pub fn control_with(bundled: Option<&Path>, action: &str, directory: &Path) -> R
 /// Access and durability policy for a coordinated volume.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum MountMode {
+    /// Independent Linux writers publishing to a shared revision.
+    Shared,
     /// Request ownership and publish in the background.
     Writer,
     /// Follow published snapshots without requesting ownership.
@@ -131,6 +165,8 @@ pub enum MountMode {
 impl MountMode {
     fn provider(self) -> Result<&'static str> {
         match self {
+            Self::Shared if cfg!(target_os = "linux") => Ok("managed-shared"),
+            Self::Shared => Err(failure("Shared volumes require Linux FUSE.")),
             Self::Reader => Ok("managed-reader"),
             Self::Writer => Ok("managed-mobile"),
             #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -194,8 +230,42 @@ impl Mount {
         mode: MountMode,
         broker: impl FnMut(Option<Value>) -> Option<Value>,
     ) -> Result<Self> {
+        if mode == MountMode::Shared {
+            validate_shared(name)?;
+        }
         Self::spawn(bundled, name, path, cache, mode.provider()?, broker)
     }
+    /// Export a pinned shared snapshot, renewing scoped access until completion.
+    pub fn checkout_shared(
+        name: &str,
+        path: &Path,
+        snapshot: &str,
+        mut renew: impl FnMut() -> Option<Value>,
+    ) -> Result<()> {
+        validate_shared(name)?;
+        MountMode::Shared.provider()?;
+        if snapshot.len() != 64 || !snapshot.bytes().all(|c| c.is_ascii_hexdigit()) {
+            return Err(failure("Expected a saved snapshot hash."));
+        }
+        let mut broker = |msg: Option<Value>| if msg.is_none() { renew() } else { None };
+        let mut job = Self::spawn(
+            None,
+            name,
+            path,
+            snapshot,
+            "managed-shared-checkout",
+            &mut broker,
+        )?;
+        while job.service(&mut broker).map_err(|_| {
+            failure(
+                "Shared checkout failed. Check the saved hash, account and destination directory.",
+            )
+        })? {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        Ok(())
+    }
+
     fn spawn(
         bundled: Option<&Path>,
         name: &str,
@@ -312,6 +382,11 @@ mod tests {
     }
     #[test]
     fn provider_modes_are_distinct() {
+        if cfg!(target_os = "linux") {
+            assert_eq!(MountMode::Shared.provider().unwrap(), "managed-shared");
+        } else {
+            assert!(MountMode::Shared.provider().is_err());
+        }
         assert_eq!(MountMode::Writer.provider().unwrap(), "managed-mobile");
         assert_eq!(MountMode::Reader.provider().unwrap(), "managed-reader");
         for (mode, expected) in [

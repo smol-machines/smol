@@ -20,16 +20,28 @@ pub struct VolumeCmd {
 #[derive(Subcommand)]
 enum Action {
     /// Register an empty managed volume
-    Create { name: String },
+    Create {
+        name: String,
+        /// Register a shared filesystem for parallel Linux writers
+        #[arg(long)]
+        shared: bool,
+    },
     /// List volumes and stored bytes
     #[command(alias = "list")]
-    Ls,
+    Ls {
+        /// List the shared filesystem namespace
+        #[arg(long)]
+        shared: bool,
+    },
     /// Attach a volume to an empty or new directory
     Mount {
         name: String,
         directory: PathBuf,
         #[arg(long, default_value = "20GiB")]
         cache_size: String,
+        /// Publish independent changes from parallel Linux writers
+        #[arg(long, conflicts_with_all = ["read_only", "replica", "recover_replica"])]
+        shared: bool,
         /// Follow published changes without requesting ownership
         #[arg(long)]
         read_only: bool,
@@ -51,6 +63,21 @@ enum Action {
     Take { directory: PathBuf },
     /// Publish pending edits
     Flush { directory: PathBuf },
+    /// Publish a shared writer's changes now
+    Commit { directory: PathBuf },
+    /// Export a saved shared snapshot into a new local directory
+    Checkout {
+        name: String,
+        snapshot: String,
+        directory: PathBuf,
+    },
+    /// Load the latest shared revision after closing files
+    Reload {
+        directory: PathBuf,
+        /// Preserve a rejected snapshot before switching views
+        #[arg(long)]
+        keep_private: bool,
+    },
     /// Publish and detach
     Unmount { directory: PathBuf },
 }
@@ -58,13 +85,24 @@ impl VolumeCmd {
     pub fn run(self) -> Result<()> {
         let tenant = self.tenant.as_deref();
         match self.command {
-            Action::Create { name } => {
-                client(tenant)?.create_filesystem_volume(&name)?;
+            Action::Create { name, shared } => {
+                let cloud = client(tenant)?;
+                if shared {
+                    cloud.create_shared_volume(&name)?;
+                } else {
+                    cloud.create_filesystem_volume(&name)?;
+                }
                 println!("Created {name}");
             }
-            Action::Ls => {
+            Action::Ls { shared } => {
+                let cloud = client(tenant)?;
+                let items = if shared {
+                    cloud.shared_volumes()?
+                } else {
+                    cloud.filesystem_volumes()?
+                };
                 println!("NAME\tSTORED BYTES");
-                for item in client(tenant)?.filesystem_volumes()? {
+                for item in items {
                     println!("{}\t{}", item.name, item.stored_bytes)
                 }
             }
@@ -72,6 +110,7 @@ impl VolumeCmd {
                 name,
                 directory,
                 cache_size,
+                shared,
                 read_only,
                 replica,
                 recover_replica,
@@ -79,7 +118,9 @@ impl VolumeCmd {
                 supervisor,
             } => {
                 filesystem::validate(&name)?;
-                let mode = if recover_replica {
+                let mode = if shared {
+                    MountMode::Shared
+                } else if recover_replica {
                     MountMode::RecoverReplica
                 } else if replica.is_some() {
                     MountMode::Replicated
@@ -105,14 +146,29 @@ impl VolumeCmd {
                     directory.display()
                 );
                 std::io::stdout().flush()?;
-                while mount.service(|msg| {
-                    client(tenant)
-                        .ok()?
-                        .filesystem_message(&name, read_only, msg)
-                        .ok()
-                })? {
+                while mount
+                    .service(|msg| client(tenant).ok()?.mount_message(&name, mode, msg).ok())?
+                {
                     std::thread::sleep(Duration::from_millis(100));
                 }
+            }
+            Action::Commit { directory } => {
+                println!("{}", filesystem::control("commit", &directory)?)
+            }
+            Action::Reload {
+                directory,
+                keep_private,
+            } => println!("{}", filesystem::reload(&directory, keep_private)?),
+            Action::Checkout {
+                name,
+                snapshot,
+                directory,
+            } => {
+                let cloud = client(tenant)?;
+                Mount::checkout_shared(&name, &directory, &snapshot, || {
+                    cloud.mount_message(&name, MountMode::Shared, None).ok()
+                })?;
+                println!("Exported file contents to {}", directory.display());
             }
             Action::Status { directory } => {
                 println!("{}", filesystem::control("status", &directory)?)
@@ -149,11 +205,7 @@ fn start(
         dir,
         cache,
         mode,
-        |msg| {
-            cloud
-                .filesystem_message(name, mode == MountMode::Reader, msg)
-                .ok()
-        },
+        |msg| cloud.mount_message(name, mode, msg).ok(),
     )?)
 }
 fn detach(
@@ -178,6 +230,9 @@ fn detach(
     }
     if mode == MountMode::Reader {
         cmd.arg("--read-only");
+    }
+    if mode == MountMode::Shared {
+        cmd.arg("--shared");
     }
     if let Some(id) = tenant {
         cmd.arg("--tenant").arg(id);
