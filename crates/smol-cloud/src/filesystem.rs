@@ -162,7 +162,7 @@ fn run_control(
 /// Access and durability policy for a coordinated volume.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum MountMode {
-    /// Independent Linux writers publishing to a shared revision.
+    /// Independent Linux and macOS writers publishing to a shared revision.
     Shared,
     /// Request ownership and publish in the background.
     Writer,
@@ -177,8 +177,10 @@ pub enum MountMode {
 impl MountMode {
     fn provider(self) -> Result<&'static str> {
         match self {
-            Self::Shared if cfg!(target_os = "linux") => Ok("managed-shared"),
-            Self::Shared => Err(failure("Shared volumes require Linux FUSE.")),
+            Self::Shared if cfg!(any(target_os = "linux", target_os = "macos")) => {
+                Ok("managed-shared")
+            }
+            Self::Shared => Err(failure("Shared volumes require Linux FUSE or macOS.")),
             Self::Reader => Ok("managed-reader"),
             Self::Writer => Ok("managed-mobile"),
             #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -394,7 +396,7 @@ mod tests {
     }
     #[test]
     fn provider_modes_are_distinct() {
-        if cfg!(target_os = "linux") {
+        if cfg!(any(target_os = "linux", target_os = "macos")) {
             assert_eq!(MountMode::Shared.provider().unwrap(), "managed-shared");
         } else {
             assert!(MountMode::Shared.provider().is_err());
