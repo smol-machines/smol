@@ -1,6 +1,8 @@
 package smol
 
 import (
+	"context"
+	"iter"
 	"time"
 )
 
@@ -309,6 +311,10 @@ type MachineConfig struct {
 	// User runs the workload as this user: a name from the image or a
 	// numeric uid[:gid]. Local only.
 	User string
+	// Command overrides the image entrypoint/CMD for the workload launched
+	// at create, like the CLI's trailing command. Empty preserves the
+	// image's own. Local only.
+	Command []string
 	// EgressInterceptor binds intercepted egress for this local machine.
 	EgressInterceptor *EgressInterceptor
 	// Credentials the workload uses without seeing them. Implies network
@@ -478,6 +484,110 @@ type ExecEvent struct {
 	ExitCode int
 	// Message is set on an error event.
 	Message string
+}
+
+// InteractiveOptions configures an interactive exec session, a command that
+// stays open while the program writes its stdin and reads its output: a
+// shell, a REPL, a test driver. See Machine.ExecInteractive.
+type InteractiveOptions struct {
+	// Env adds environment variables, layered under the machine's own.
+	Env map[string]string
+	// Workdir is the working directory inside the machine or container; the
+	// machine's when empty.
+	Workdir string
+	// Timeout kills the command after this long; it then exits 124.
+	Timeout time.Duration
+	// User runs the command as this user: a name from the image or a numeric
+	// uid[:gid]. Locally this needs an image machine.
+	User string
+	// TTY runs the command on a pseudo-terminal, as `-it` does: stdin bytes
+	// become terminal input, output is the terminal's, and Resize changes
+	// its size. Without it the command's stdin and output are plain pipes.
+	TTY bool
+	// Cols and Rows are the initial terminal size when TTY; zero means
+	// 80x24.
+	Cols int
+	Rows int
+}
+
+// ExecSession is one interactive command started with
+// Machine.ExecInteractive. Write its stdin with WriteStdin, resize its
+// terminal with Resize, and read its output as ExecEvent values from Events
+// until the exit event.
+//
+// The session is safe for concurrent use: a typical driver pumps stdin from
+// one goroutine while another drains Events. Only one goroutine may drain
+// Events at a time, and events already read never come back. The engine
+// bounds a session's unread output (8 MiB): a command that runs further
+// ahead of its reader than that is held back, exactly as behind a slow pipe
+// reader, and nothing is dropped.
+//
+// Always call Close when done, from a defer: an unclosed session keeps its
+// command running. Kill ends it immediately; output already produced stays
+// readable from Events.
+type ExecSession struct {
+	s interactiveSession
+}
+
+// WriteStdin forwards data to the command's stdin. It blocks while the
+// command has not taken earlier input — the session's backpressure — and
+// returns an error once the session has ended.
+func (s *ExecSession) WriteStdin(data []byte) error {
+	return s.s.writeStdin(context.Background(), data)
+}
+
+// CloseStdin signals end of input: the command's stdin closes, as a pipe's
+// would. Later WriteStdin calls fail. Idempotent.
+func (s *ExecSession) CloseStdin() error {
+	return s.s.closeStdin(context.Background())
+}
+
+// Resize sets the terminal size, in character cells, of a TTY session.
+// Ignored by a session without a terminal.
+func (s *ExecSession) Resize(cols, rows int) error {
+	return s.s.resize(context.Background(), cols, rows)
+}
+
+// Events yields the session's output as ExecEvent values — stdout, stderr,
+// then a final exit event — blocking for each as it arrives. The sequence
+// ends after the exit event, after Kill, or with an error. Leaving the loop
+// early only stops reading; the command keeps running (held back once its
+// output window fills), so call Kill or Close to end it.
+func (s *ExecSession) Events() iter.Seq2[ExecEvent, error] {
+	return func(yield func(ExecEvent, error) bool) {
+		for {
+			ev, err := s.s.next(context.Background())
+			if err != nil {
+				yield(ExecEvent{}, err)
+				return
+			}
+			if ev == nil {
+				return
+			}
+			if !yield(*ev, nil) {
+				return
+			}
+		}
+	}
+}
+
+// Kill kills the command and ends the session. Output already produced stays
+// readable from Events; the exit event does not arrive. Idempotent.
+func (s *ExecSession) Kill() error {
+	return s.s.kill(context.Background())
+}
+
+// Close kills the command and releases the session's engine-side state, if
+// it is still held. Always call it, typically deferred. Idempotent.
+func (s *ExecSession) Close() error {
+	return s.s.close(context.Background())
+}
+
+// NextEvent returns the session's next output event, blocking until one
+// arrives, or nil once the session has ended. The lower-level counterpart of
+// Events for callers with their own event loop.
+func (s *ExecSession) NextEvent() (*ExecEvent, error) {
+	return s.s.next(context.Background())
 }
 
 // ImageInfo is a cached OCI image.

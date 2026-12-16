@@ -21,7 +21,9 @@ use serde_json::{json, Value};
 use smolvm::agent::{ExecEvent, HostMount, VmResources};
 use smolvm::data::network::{PortMapping, PortProtocol};
 use smolvm::data::resources::{DEFAULT_MICROVM_CPU_COUNT, DEFAULT_MICROVM_MEMORY_MIB};
-use smolvm::embedded::{runtime, EmbeddedRuntime, ExecCancel, MachineSpec, ResizeSpec};
+use smolvm::embedded::{
+    runtime, EmbeddedRuntime, ExecCancel, ExecSession, ExecSessionOptions, MachineSpec, ResizeSpec,
+};
 
 use crate::{code_and_message, CallError, CallResult, Payload, CANCELLED, SMOLVM_ERROR};
 
@@ -37,6 +39,8 @@ pub(crate) fn dispatch(op: &str, args: Value, payload: &mut Payload) -> CallResu
         "prune_checkpoint_store" => prune_checkpoint_store(parse(args)?),
         "set_egress_policy" => set_egress_policy(parse(args)?),
         "set_credentials" => set_credentials(parse(args)?),
+        "set_env" => set_env(parse(args)?),
+        "set_labels" => set_labels(parse(args)?),
         "update_credential_values" => {
             let a: CredentialValuesArgs = parse(args)?;
             rt()?.supply_credential_values(&a.name, a.values)?;
@@ -97,6 +101,23 @@ pub(crate) fn dispatch(op: &str, args: Value, payload: &mut Payload) -> CallResu
             payload.output = Some(data);
             Ok(json!({ "len": len }))
         }
+        // The workload log lives on the host beside the machine, so a local
+        // machine's log is readable even while it is stopped.
+        "logs" => {
+            let a: LogArgs = parse(args)?;
+            let data = rt()?.workload_log(&a.name, a.tail)?;
+            let len = data.len();
+            payload.output = Some(data);
+            Ok(json!({ "len": len }))
+        }
+        "console_log" => {
+            let a: LogArgs = parse(args)?;
+            let data = rt()?.console_log(&a.name, a.tail)?;
+            let len = data.len();
+            payload.output = Some(data);
+            Ok(json!({ "len": len }))
+        }
+        "logs_stream_open" => logs_stream_open(parse(args)?),
         "published_ports" => {
             let a: Named = parse(args)?;
             let record = rt()?.machine_record(&a.name)?.ok_or_else(|| {
@@ -149,6 +170,40 @@ pub(crate) fn dispatch(op: &str, args: Value, payload: &mut Payload) -> CallResu
             let a: Id = parse(args)?;
             if let Some(stream) = streams().lock().expect("stream registry").remove(&a.id) {
                 stream.cancel.cancel();
+            }
+            Ok(Value::Null)
+        }
+        "session_open" => session_open(parse(args)?),
+        "session_write" => {
+            let a: SessionWriteArgs = parse(args)?;
+            let data = BASE64
+                .decode(a.data)
+                .map_err(|e| CallError::config(format!("session stdin is not base64: {e}")))?;
+            session_of(a.id)?.write_stdin(data)?;
+            Ok(Value::Null)
+        }
+        "session_stdin_close" => {
+            let a: Id = parse(args)?;
+            session_of(a.id)?.close_stdin()?;
+            Ok(Value::Null)
+        }
+        "session_resize" => {
+            let a: SessionResizeArgs = parse(args)?;
+            session_of(a.id)?.resize(a.cols, a.rows)?;
+            Ok(Value::Null)
+        }
+        "session_next" => session_next(parse(args)?),
+        "session_kill" => {
+            let a: Id = parse(args)?;
+            if let Some(session) = sessions().lock().expect("session registry").get(&a.id) {
+                session.kill();
+            }
+            Ok(Value::Null)
+        }
+        "session_close" => {
+            let a: Id = parse(args)?;
+            if let Some(session) = sessions().lock().expect("session registry").remove(&a.id) {
+                session.kill();
             }
             Ok(Value::Null)
         }
@@ -326,6 +381,10 @@ struct MachineConfig {
     workdir: Option<String>,
     #[serde(default)]
     user: Option<String>,
+    /// Workload command overriding the image entrypoint/CMD. Empty keeps the
+    /// image's own, as every other creation path does.
+    #[serde(default)]
+    command: Vec<String>,
     #[serde(default)]
     mounts: Vec<MountConfig>,
     #[serde(default)]
@@ -528,6 +587,64 @@ struct RunArgs {
     command: Vec<String>,
     #[serde(default)]
     options: ExecOptions,
+}
+
+/// A log read: `tail` lines, or the whole log when absent.
+#[derive(Deserialize)]
+struct LogArgs {
+    name: String,
+    #[serde(default)]
+    tail: Option<usize>,
+}
+
+#[derive(Deserialize)]
+struct SetEnvArgs {
+    name: String,
+    env: Vec<EnvVar>,
+}
+
+#[derive(Deserialize)]
+struct SetLabelsArgs {
+    name: String,
+    /// A `null` value removes the label; a string sets or replaces it.
+    labels: BTreeMap<String, Option<String>>,
+}
+
+/// Options of an interactive exec session, as the Go SDK sends them.
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct SessionOptions {
+    env: Vec<EnvVar>,
+    workdir: Option<String>,
+    timeout_ms: Option<u64>,
+    user: Option<String>,
+    tty: bool,
+    #[serde(default)]
+    cols: u16,
+    #[serde(default)]
+    rows: u16,
+}
+
+#[derive(Deserialize)]
+struct SessionOpenArgs {
+    name: String,
+    command: Vec<String>,
+    #[serde(default)]
+    options: SessionOptions,
+}
+
+#[derive(Deserialize)]
+struct SessionWriteArgs {
+    id: u64,
+    /// Stdin bytes, base64-encoded.
+    data: String,
+}
+
+#[derive(Deserialize)]
+struct SessionResizeArgs {
+    id: u64,
+    cols: u16,
+    rows: u16,
 }
 
 // ---------------------------------------------------------------------------
@@ -805,6 +922,7 @@ fn create(c: MachineConfig) -> CallResult {
         // persists them separately and its DNS filter enforces them.
         allowed_hosts: c.resources.allowed_hosts.unwrap_or_default(),
         credentials,
+        command: c.command,
         ..Default::default()
     };
     let name = spec.name.clone();
@@ -903,6 +1021,20 @@ fn set_egress_policy(a: EgressArgs) -> CallResult {
             hosts: a.hosts,
         },
     )?;
+    Ok(Value::Null)
+}
+
+/// Replace the machine's environment: commands started from now on get the
+/// new set. The engine records it whether the machine runs or is stopped.
+fn set_env(a: SetEnvArgs) -> CallResult {
+    let env = a.env.into_iter().map(|v| (v.key, v.value)).collect();
+    rt()?.set_machine_env(&a.name, env)?;
+    Ok(Value::Null)
+}
+
+/// Set each label with a value and remove each `null` one.
+fn set_labels(a: SetLabelsArgs) -> CallResult {
+    rt()?.set_machine_labels(&a.name, a.labels)?;
     Ok(Value::Null)
 }
 
@@ -1063,6 +1195,156 @@ fn streams() -> &'static Mutex<HashMap<u64, Stream>> {
 fn cancels() -> &'static Mutex<HashMap<u64, ExecCancel>> {
     static CANCELS: OnceLock<Mutex<HashMap<u64, ExecCancel>>> = OnceLock::new();
     CANCELS.get_or_init(Default::default)
+}
+
+// ---------------------------------------------------------------------------
+// Interactive exec sessions
+// ---------------------------------------------------------------------------
+
+/// The live interactive sessions, referred to from Go by a numeric id.
+/// Closing one kills its command, as abandoning an exec stream does.
+fn sessions() -> &'static Mutex<HashMap<u64, ExecSession>> {
+    static SESSIONS: OnceLock<Mutex<HashMap<u64, ExecSession>>> = OnceLock::new();
+    SESSIONS.get_or_init(Default::default)
+}
+
+fn session_of(id: u64) -> Result<ExecSession, CallError> {
+    sessions()
+        .lock()
+        .expect("session registry")
+        .get(&id)
+        .cloned()
+        .ok_or_else(|| CallError::config(format!("unknown session {id}")))
+}
+
+/// Start an interactive session and return its id once the command runs, so
+/// a command the machine cannot start fails here. `session_next` drains its
+/// events; `session_kill` kills it; `session_close` removes it.
+fn session_open(a: SessionOpenArgs) -> CallResult {
+    if a.options.timeout_ms == Some(0) {
+        return Err(CallError::config(
+            "a session timeout must be greater than zero",
+        ));
+    }
+    let options = ExecSessionOptions {
+        env: a
+            .options
+            .env
+            .into_iter()
+            .map(|v| (v.key, v.value))
+            .collect(),
+        workdir: a.options.workdir,
+        user: a.options.user,
+        timeout: a.options.timeout_ms.map(Duration::from_millis),
+        tty: a.options.tty,
+        cols: a.options.cols,
+        rows: a.options.rows,
+    };
+    let session = rt()?.exec_session_open(&a.name, a.command, options)?;
+    let id = next_id();
+    sessions()
+        .lock()
+        .expect("session registry")
+        .insert(id, session);
+    Ok(json!(id))
+}
+
+/// Block for the session's next event; `null` once it has ended and every
+/// event was read.
+fn session_next(a: Id) -> CallResult {
+    let session = session_of(a.id)?;
+    Ok(session.next_event().map(event_value).unwrap_or(Value::Null))
+}
+
+// ---------------------------------------------------------------------------
+// Log following
+// ---------------------------------------------------------------------------
+
+/// Follow the machine's workload log on a worker thread and register it as a
+/// stream, so the same `stream_next`/`stream_kill`/`stream_close` ops that
+/// drain an exec drain it. The last `tail` lines are delivered first, then
+/// whatever the workload writes as it is written.
+fn logs_stream_open(a: LogArgs) -> CallResult {
+    let log = rt()?.workload_log_path(&a.name)?;
+    let cancel = ExecCancel::new();
+    let worker_cancel = cancel.clone();
+    let (tx, rx) = channel::<ExecEvent>();
+    let err_tx = tx.clone();
+    let tail = a.tail;
+    std::thread::spawn(move || {
+        let outcome = (|| -> smolvm::Result<()> {
+            let shown = match tail {
+                Some(lines) => smolvm::workload_log::tail(&log, lines)?,
+                None => smolvm::workload_log::read_all(&log)?,
+            };
+            if !shown.is_empty() {
+                let _ = tx.send(ExecEvent::Stdout(shown));
+            }
+            // Follow from where the snapshot ends, as the CLI's
+            // `machine logs -f` does; a rotation restarts from the start.
+            let offset = std::fs::symlink_metadata(&log)
+                .ok()
+                .filter(|meta| meta.is_file())
+                .map_or(0, |meta| meta.len());
+            let mut sink = ChannelSink {
+                tx: tx.clone(),
+                cancelled: &worker_cancel,
+            };
+            smolvm::workload_log::follow(
+                &log,
+                offset,
+                &mut sink,
+                Duration::from_millis(200),
+                || worker_cancel.is_cancelled(),
+            )?;
+            Ok(())
+        })();
+        if let Err(e) = outcome {
+            // The reader closing the stream is its own doing, not a failure.
+            if !worker_cancel.is_cancelled() {
+                let (_, message) = code_and_message(&e);
+                let _ = err_tx.send(ExecEvent::Error(message));
+            }
+        }
+        // Senders drop here, so the channel closes and `stream_next` ends.
+    });
+    let id = next_id();
+    streams().lock().expect("stream registry").insert(
+        id,
+        Stream {
+            rx: Arc::new(Mutex::new(rx)),
+            cancel,
+        },
+    );
+    Ok(json!(id))
+}
+
+/// Writes log bytes into the follow stream's channel, as `follow` reads them.
+struct ChannelSink<'a> {
+    tx: std::sync::mpsc::Sender<ExecEvent>,
+    cancelled: &'a ExecCancel,
+}
+
+impl std::io::Write for ChannelSink<'_> {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        if self.cancelled.is_cancelled() {
+            // The reader is gone: report a closed pipe so `follow` stops.
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::BrokenPipe,
+                "the log follower was closed",
+            ));
+        }
+        self.tx
+            .send(ExecEvent::Stdout(bytes.to_vec()))
+            .map_err(|_| {
+                std::io::Error::new(std::io::ErrorKind::BrokenPipe, "the log stream was closed")
+            })?;
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
 }
 
 /// Start a command streaming on a worker thread and return the stream's id.

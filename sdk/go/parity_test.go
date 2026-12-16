@@ -209,6 +209,50 @@ func TestCloudParity(t *testing.T) {
 	}
 }
 
+// The local-only features refuse cleanly on the cloud target, without
+// reaching the control plane.
+func TestCloudLocalOnlyMethodsNotSupported(t *testing.T) {
+	isolateCloudEnv(t)
+	srv := httptest.NewServer(&parityCloud{})
+	defer srv.Close()
+	ctx := context.Background()
+	m, err := Connect(ctx, "mj", &ConnectOptions{Target: TargetCloud, BaseURL: srv.URL, APIKey: "smk_parity"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := m.ExecInteractive(ctx, []string{"sh"}, &InteractiveOptions{TTY: true}); !errors.Is(err, ErrNotSupported) {
+		t.Fatalf("cloud ExecInteractive = %v, want ErrNotSupported", err)
+	}
+	if _, err := m.ConsoleLog(ctx, 10); !errors.Is(err, ErrNotSupported) {
+		t.Fatalf("cloud ConsoleLog = %v, want ErrNotSupported", err)
+	}
+	var followed bool
+	for chunk, err := range m.LogsFollow(ctx, 10) {
+		followed = true
+		if chunk != nil || !errors.Is(err, ErrNotSupported) {
+			t.Fatalf("cloud LogsFollow = %q, %v; want ErrNotSupported", chunk, err)
+		}
+	}
+	if !followed {
+		t.Fatal("cloud LogsFollow yielded nothing")
+	}
+}
+
+// An interactive session with no command is refused before any transport
+// work, on either target.
+func TestExecInteractiveNeedsACommand(t *testing.T) {
+	ctx := context.Background()
+	for _, m := range []*Machine{
+		{t: &localTransport{n: "x"}},
+		{t: &cloudTransport{}},
+	} {
+		if _, err := m.ExecInteractive(ctx, nil, nil); !errors.Is(err, ErrInvalidConfig) {
+			t.Errorf("ExecInteractive with no command = %v, want ErrInvalidConfig", err)
+		}
+	}
+}
+
 func TestLocalCloudOnlyMethodsNotSupported(t *testing.T) {
 	ctx := context.Background()
 	m := &Machine{t: &localTransport{n: "x"}}
@@ -217,7 +261,6 @@ func TestLocalCloudOnlyMethodsNotSupported(t *testing.T) {
 	_, checks["Jobs"] = m.Jobs(ctx)
 	_, checks["Job.Info"] = m.Job("j").Info(ctx)
 	_, checks["Info"] = m.Info(ctx)
-	_, checks["Logs"] = m.Logs(ctx, 10)
 	_, checks["ExportArtifact"] = m.ExportArtifact(ctx)
 	_, checks["PublishCacheDisk"] = m.PublishCacheDisk(ctx)
 	for name, err := range checks {
