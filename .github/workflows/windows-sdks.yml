@@ -28,7 +28,7 @@ jobs:
       group: windows-packages-${{ github.ref }}
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     env:
-      ENGINE_TAG: ${{ inputs.engine_version || 'v1.40.14' }}
+      ENGINE_TAG: ${{ inputs.engine_version || 'v1.41.2' }}
       ENGINE_REPO: ${{ vars.SMOLVM_ENGINE_REPO || 'smol-machines/smolvm' }}
       CARGO_TARGET_DIR: ${{ github.workspace }}/target
     steps:
