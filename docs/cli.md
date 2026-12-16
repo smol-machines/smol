@@ -148,14 +148,14 @@ smol volume unmount "$HOME/project"
 smol volume ls
 ```
 
-For accounts with shared volumes enabled, Linux FUSE writers can work in
+For accounts with shared volumes enabled, Linux and macOS writers can work in
 parallel. Install the protocol 4 `mighty-client` helper beside `smol` on each
 host. Shared names are separate from ordinary volumes.
 
 ```bash
 smol volume create builds --shared       # once per account
 smol volume ls --shared
-smol volume mount builds ./work --shared # on each Linux host
+smol volume mount builds ./work --shared # on each host
 smol volume commit ./work                # publish now
 smol volume snapshot builds              # pin the published revision and print its ID
 smol volume reload ./work                # after closing files on the receiving host
@@ -163,6 +163,7 @@ smol volume unmount ./work
 ```
 
 Each writer sees a private view and attempts to publish every five seconds.
+On macOS, leave the mount directory and close open files before reload.
 Use separate directories for independent outputs. A conflicting edit keeps
 the entire commit private. Close files and run
 `smol volume reload ./work --keep-private` to save the rejected snapshot

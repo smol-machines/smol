@@ -22,7 +22,7 @@ enum Action {
     /// Register an empty managed volume
     Create {
         name: String,
-        /// Register a shared filesystem for parallel Linux writers
+        /// Register a shared filesystem for parallel Linux and macOS writers
         #[arg(long)]
         shared: bool,
     },
@@ -39,7 +39,7 @@ enum Action {
         directory: PathBuf,
         #[arg(long, default_value = "20GiB")]
         cache_size: String,
-        /// Publish independent changes from parallel Linux writers
+        /// Publish independent changes from parallel Linux and macOS writers
         #[arg(long, conflicts_with_all = ["read_only", "replica", "recover_replica"])]
         shared: bool,
         /// Follow published changes without requesting ownership
