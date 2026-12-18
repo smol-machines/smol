@@ -10,10 +10,10 @@ Global behavior:
 - Logging is controlled by `RUST_LOG` (default `warn`); set `RUST_LOG=debug` for
   verbose output.
 - Commands are grouped under nouns: `smol machine …` (a machine's whole
-  lifecycle), `smol file …` (Smolfile), `smol pack …` (artifacts),
-  `smol registry …` (registries), `smol auth …` (login), `smol cloud …`
-  (hosted machines), and `smol rollout …` (fused policy generation). `smol run`
-  (ephemeral one-shot) stays top-level.
+  lifecycle), `smol kubernetes …` (local Kubernetes clusters), `smol file …`
+  (Smolfile), `smol pack …` (artifacts), `smol registry …` (registries),
+  `smol auth …` (login), `smol cloud …` (hosted machines), and `smol rollout …`
+  (fused policy generation). `smol run` (ephemeral one-shot) stays top-level.
 - **Local or cloud is resolved automatically.** `smol machine …` commands find a
   machine wherever it lives — local engine or smol cloud — so `smol machine ls`
   shows both. Force one side with `--local` / `--cloud`, or with a `local/<name>`
@@ -29,7 +29,7 @@ Global behavior:
 
 | Command | Description |
 |---------|-------------|
-| `smol machine create --name <name> --image <ref>` | Create a **persistent** machine (does not run a command). Use `--from <path.smolmachine>` to create from a packed artifact (uses its layers, no pull). Restrict egress with `--allow-cidr`/`--allow-host`/`--outbound-localhost-only` (imply `--net`). Everything from the first bare argument on, flags included, becomes the workload command, so a bare `<name>` does not name the machine. |
+| `smol machine create --name <name> --image <ref>` | Create a **persistent** machine (does not run a command). Use `--from <path.smolmachine>` to create from a packed artifact (uses its layers, no pull). Restrict egress with `--allow-cidr`/`--allow-host`/`--outbound-localhost-only` (imply `--net`). Everything from the first bare argument on, flags included, becomes the workload command, so a bare `<name>` does not name the machine. `--credential NAME=ENV_VAR@HOST[,HOST...]` lets the workload use a host secret it never sees: the guest's `ENV_VAR` holds a placeholder, which the host replaces with the real value only on HTTPS requests to those hosts ([credential substitution](https://smolmachines.com/docs/introduction/concepts/isolation-networking-credentials#credential-substitution)). `--serial DEVICE[:BAUD]` passes a host serial device in as `/dev/ttySMOL0`, `/dev/ttySMOL1` and so on, in flag order. `--no-workspace` (also on `smol run`) leaves `/workspace` to the image, with no storage-disk directory bound or linked there. |
 | `smol machine start --name <name>` / `smol machine stop --name <name>` | Start / stop a persistent machine. Add `--branchable` to `start` to make it a branch source (`--forkable` remains an alias). For trusted local egress interception, set `SMOLVM_INTERCEPTOR_TOKEN` and pass `--egress-interceptor 127.0.0.1:PORT` on each start. |
 | `smol machine ls` | List machines, local **and** cloud (`--json`; `--local`/`--cloud` to scope). Alias: `list`. |
 | `smol machine status --name <name>` | Show one machine's status (`--json`). |
@@ -51,6 +51,21 @@ Global behavior:
 | `smol machine update --name <name> …` | Modify a **stopped** machine: add/remove volumes/ports/env, set `--cpus`/`--mem`/`--workdir`, toggle `--net`/`--gpu`, expand `--storage`/`--overlay` (expand-only). Use `--no-egress-interceptor` to explicitly clear a prior interceptor requirement. |
 | `smol machine monitor --name <name>` | Supervise a machine in the foreground with health checks (`--health-cmd`, `--interval`, `--health-retries`) and a restart policy (`--restart never\|always\|on-failure\|unless-stopped`). Pass the same interceptor address and token environment variable to rebind it on automatic restart. |
 | `smol machine data-dir --name <name>` | Print the machine's on-disk data directory (scripting/debugging). |
+
+## Kubernetes clusters (`smol kubernetes …`)
+
+Each cluster is k3s in one local machine named `smol-k8s-<name>`
+([docs](https://smolmachines.com/docs/local/smol-cli-reference#smol-kubernetes)).
+
+| Command | Description |
+|---------|-------------|
+| `smol kubernetes create <name>` | Create and start a cluster, printing it as JSON once it is ready. Size it with `--cpus`, `--memory-mib` and `--storage-gib` (2, 3072 and 8 by default). |
+| `smol kubernetes kubectl <name> <args…>` | Run the cluster's bundled `kubectl` inside the machine, so file paths refer to the guest. |
+| `smol kubernetes kubeconfig <name> --output <file>` | Write a private kubeconfig to a new file without changing your host's `kubectl` contexts. |
+| `smol kubernetes import-images <name> <archive>` | Stream a host Docker or OCI image archive into a running cluster, without a registry. |
+| `smol kubernetes stop <name>` / `start <name>` | Stop compute, keeping the cluster's data / start it again. |
+| `smol kubernetes delete <name> --yes` | Permanently delete the cluster and its persistent volumes. |
+| `smol kubernetes list` / `status <name>` / `logs <name>` | Clusters and their readiness as JSON, and recent server logs. |
 
 ## Smolfile (declarative) — `smol file …`
 
