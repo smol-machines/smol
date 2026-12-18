@@ -123,6 +123,7 @@ Full reference in [`docs/cli.md`](docs/cli.md); `smol <command> --help` for flag
 |-------|------|
 | `smol run` | Ephemeral one-shot |
 | `smol machine …` | Lifecycle: create, start, exec, ls, rm, branch, logs, cp |
+| `smol kubernetes …` | Local development Kubernetes (k3s) clusters, one machine each |
 | `smol file …` | Declarative Smolfile workflows |
 | `smol pack …` | Build and run `.smolmachine` artifacts |
 | `smol registry …` | Container registry: login, push, pull |
@@ -130,6 +131,12 @@ Full reference in [`docs/cli.md`](docs/cli.md); `smol <command> --help` for flag
 | `smol cloud …` | Deploy, exec, scale, export against smolfleet |
 | `smol rollout …` | Fused policy rollouts (LoRA versions on a CUDA node) |
 | `smol config …` | Local configuration |
+
+`smol machine create` also takes `--credential NAME=ENV_VAR@HOST`: the guest's
+`ENV_VAR` holds only a placeholder, which the host swaps for the real value on
+HTTPS requests to those hosts. `--serial DEVICE[:BAUD]` passes a host serial
+device in as `/dev/ttySMOL0`, and `--no-workspace` (also on `smol run`) leaves
+`/workspace` to the image instead of binding the storage-disk directory there.
 
 ## Repo Layout
 

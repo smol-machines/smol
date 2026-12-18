@@ -178,14 +178,22 @@ smol machine exec --name mybox -- apk add curl
 smol machine ls                                    # lists local + cloud
 smol machine rm --name mybox
 
+# the guest sees a placeholder, and the host sends the key only to api.openai.com
+smol machine create --name agent --image alpine:3.20 \
+  --credential openai=OPENAI_API_KEY@api.openai.com
+
+smol kubernetes create dev                         # local k3s cluster in one machine
+
 # smol cloud
 smol auth login
 smol cloud deploy library/alpine:3.20
 smol machine ls --cloud
 ```
 
-See **[docs/cli.md](docs/cli.md)** for the full command reference, and run
-`smol <command> --help` for flags.
+`smol machine create` also takes `--serial DEVICE[:BAUD]` for a host serial
+device, and `--no-workspace` (also on `smol run`) leaves `/workspace` to the
+image. See **[docs/cli.md](docs/cli.md)** for the full command reference, and
+run `smol <command> --help` for flags.
 
 ## Fused policy rollouts
 
