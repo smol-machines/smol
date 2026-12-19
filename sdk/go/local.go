@@ -2,6 +2,7 @@ package smol
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -482,12 +483,194 @@ func (t *localTransport) revokePortLinks(context.Context) error {
 	return notSupported("RevokePortLinks is cloud-only; a local machine has no port links.")
 }
 
-func (t *localTransport) setEnv(context.Context, map[string]string) error {
-	return notSupported("SetEnv is cloud-only for now; for a local machine use `smol machine update --name <name> -e KEY=VALUE`.")
+// logs reads the machine's workload log: the stdout and stderr its workload
+// wrote, kept across restarts and readable while the machine is stopped.
+func (t *localTransport) logs(ctx context.Context, tail int) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	if err := loadNative(); err != nil {
+		return "", err
+	}
+	args := map[string]any{"name": t.n}
+	if tail > 0 {
+		args["tail"] = tail
+	}
+	_, data, err := callBytes("logs", args, nil, true)
+	return string(data), err
 }
 
-func (t *localTransport) setLabels(context.Context, map[string]*string) error {
-	return notSupported("SetLabels is cloud-only for now.")
+// logsStream follows the workload log as it grows, after delivering the last
+// tail lines (the whole log when tail is zero).
+func (t *localTransport) logsStream(ctx context.Context, tail int) iter.Seq2[[]byte, error] {
+	return func(yield func([]byte, error) bool) {
+		var id uint64
+		args := map[string]any{"name": t.n}
+		if tail > 0 {
+			args["tail"] = tail
+		}
+		if err := localCall(ctx, "logs_stream_open", args, &id); err != nil {
+			yield(nil, err)
+			return
+		}
+		ref := map[string]any{"id": id}
+		// Closing ends the follow; a no-op once the log's writer is gone.
+		defer call("stream_close", ref)
+		stop := context.AfterFunc(ctx, func() { call("stream_kill", ref) })
+		defer stop()
+		for {
+			var ev *nativeEvent
+			if err := callInto("stream_next", ref, &ev); err != nil {
+				yield(nil, err)
+				return
+			}
+			if ev == nil {
+				// A kill ends the stream too; report it as the cancellation it was.
+				if err := ctx.Err(); err != nil {
+					yield(nil, err)
+				}
+				return
+			}
+			switch EventKind(ev.Kind) {
+			case EventStdout:
+				if !yield(ev.Data, nil) {
+					return
+				}
+			case EventError:
+				yield(nil, &Error{Code: CodeSmolvm, Message: ev.Message})
+				return
+			default:
+				// A log stream has no exit events; anything else is unexpected.
+				yield(nil, &Error{Code: CodeSmolvm, Message: "unexpected log event kind: " + ev.Kind})
+				return
+			}
+		}
+	}
+}
+
+// consoleLog reads the machine's guest console log: the boot process's own
+// output, what a failed start prints. tail limits it to the last lines; zero
+// returns everything the current boot wrote (capped as the engine reads it).
+func (t *localTransport) consoleLog(ctx context.Context, tail int) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	if err := loadNative(); err != nil {
+		return "", err
+	}
+	args := map[string]any{"name": t.n}
+	if tail > 0 {
+		args["tail"] = tail
+	}
+	_, data, err := callBytes("console_log", args, nil, true)
+	return string(data), err
+}
+
+// execInteractive starts an interactive exec session on the local engine.
+func (t *localTransport) execInteractive(ctx context.Context, command []string, opts *InteractiveOptions) (interactiveSession, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if err := loadNative(); err != nil {
+		return nil, err
+	}
+	args := map[string]any{"name": t.n, "command": command, "options": toNativeInteractive(opts)}
+	var id uint64
+	if err := callInto("session_open", args, &id); err != nil {
+		return nil, err
+	}
+	return &localSession{id: id}, nil
+}
+
+// toNativeInteractive is an InteractiveOptions as the native core takes it.
+func toNativeInteractive(o *InteractiveOptions) map[string]any {
+	if o == nil {
+		return map[string]any{}
+	}
+	n := map[string]any{
+		"env":  envList(o.Env),
+		"tty":  o.TTY,
+		"cols": o.Cols,
+		"rows": o.Rows,
+	}
+	if o.Workdir != "" {
+		n["workdir"] = o.Workdir
+	}
+	if o.User != "" {
+		n["user"] = o.User
+	}
+	if o.Timeout > 0 {
+		n["timeout_ms"] = max(1, o.Timeout.Milliseconds())
+	}
+	return n
+}
+
+// localSession drives one native exec session by its id.
+type localSession struct {
+	id uint64
+}
+
+func (s *localSession) ref() map[string]any { return map[string]any{"id": s.id} }
+
+func (s *localSession) writeStdin(ctx context.Context, data []byte) error {
+	return localCall(ctx, "session_write", map[string]any{
+		"id": s.id, "data": base64.StdEncoding.EncodeToString(data),
+	}, nil)
+}
+
+func (s *localSession) closeStdin(ctx context.Context) error {
+	return localCall(ctx, "session_stdin_close", s.ref(), nil)
+}
+
+func (s *localSession) resize(ctx context.Context, cols, rows int) error {
+	if cols <= 0 || rows <= 0 {
+		return invalidConfig("Resize needs positive columns and rows.")
+	}
+	return localCall(ctx, "session_resize", map[string]any{
+		"id": s.id, "cols": cols, "rows": rows,
+	}, nil)
+}
+
+// next blocks for the session's next event; nil once the session has ended
+// and every event was read.
+func (s *localSession) next(ctx context.Context) (*ExecEvent, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	var ev *nativeEvent
+	if err := callInto("session_next", s.ref(), &ev); err != nil {
+		return nil, err
+	}
+	if ev == nil {
+		return nil, nil
+	}
+	event := &ExecEvent{Kind: EventKind(ev.Kind), Data: ev.Data, ExitCode: ev.ExitCode, Message: ev.Message}
+	return event, nil
+}
+
+func (s *localSession) kill(ctx context.Context) error {
+	return localCall(ctx, "session_kill", s.ref(), nil)
+}
+
+func (s *localSession) close(ctx context.Context) error {
+	return localCall(ctx, "session_close", s.ref(), nil)
+}
+
+func (t *localTransport) setEnv(ctx context.Context, env map[string]string) error {
+	return localCall(ctx, "set_env", map[string]any{"name": t.n, "env": envList(env)}, nil)
+}
+
+func (t *localTransport) setLabels(ctx context.Context, labels map[string]*string) error {
+	// A null value removes the key; the native core expects that shape.
+	wire := make(map[string]any, len(labels))
+	for k, v := range labels {
+		if v == nil {
+			wire[k] = nil
+			continue
+		}
+		wire[k] = *v
+	}
+	return localCall(ctx, "set_labels", map[string]any{"name": t.n, "labels": wire}, nil)
 }
 
 func (t *localTransport) metrics(context.Context) (*MachineMetrics, error) {
@@ -526,10 +709,6 @@ func (t *localTransport) pack(ctx context.Context, output string) (string, error
 
 func (t *localTransport) describe(context.Context) (map[string]any, error) {
 	return nil, notSupported("Info is cloud-only.")
-}
-
-func (t *localTransport) logs(context.Context, int) (string, error) {
-	return "", notSupported("Logs is cloud-only.")
 }
 
 func (t *localTransport) exportArtifact(context.Context) (map[string]any, error) {
@@ -758,6 +937,7 @@ type nativeMachineConfig struct {
 	Env         []nativeEnv        `json:"env,omitempty"`
 	Workdir     string             `json:"workdir,omitempty"`
 	User        string             `json:"user,omitempty"`
+	Command     []string           `json:"command,omitempty"`
 	Mounts      []nativeMount      `json:"mounts,omitempty"`
 	Ports       []nativePort       `json:"ports,omitempty"`
 	Resources   nativeResources    `json:"resources"`
@@ -800,6 +980,7 @@ func toNativeConfig(name string, cfg MachineConfig) nativeMachineConfig {
 		Env:     envList(cfg.Env),
 		Workdir: cfg.Workdir,
 		User:    cfg.User,
+		Command: cfg.Command,
 		Mounts:  mounts,
 		Ports:   nativePorts(cfg.Ports),
 		Resources: nativeResources{

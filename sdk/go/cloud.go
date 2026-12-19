@@ -1115,6 +1115,21 @@ func (t *cloudTransport) logs(ctx context.Context, tail int) (string, error) {
 	return string(data), err
 }
 
+// logsStream: the cloud API returns a log snapshot, not a stream.
+func (t *cloudTransport) logsStream(context.Context, int) iter.Seq2[[]byte, error] {
+	return func(yield func([]byte, error) bool) {
+		yield(nil, notSupported("following the workload log is local-only; read a snapshot with Logs."))
+	}
+}
+
+func (t *cloudTransport) consoleLog(context.Context, int) (string, error) {
+	return "", notSupported("ConsoleLog is local-only; the guest console lives on the machine's host.")
+}
+
+func (t *cloudTransport) execInteractive(context.Context, []string, *InteractiveOptions) (interactiveSession, error) {
+	return nil, notSupported("interactive exec sessions are local-only; the cloud target runs commands to completion with Exec.")
+}
+
 func (t *cloudTransport) exportArtifact(ctx context.Context) (map[string]any, error) {
 	out := map[string]any{}
 	if err := cloudJSON(ctx, t.conn, "POST", t.path("/export"), fetchOpts{json: map[string]any{}, timeout: cloudStartTimeout}, &out); err != nil {

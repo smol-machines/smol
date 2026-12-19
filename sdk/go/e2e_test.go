@@ -1,6 +1,7 @@
 package smol
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -8,6 +9,7 @@ import (
 	"net"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -420,4 +422,220 @@ func TestE2EPackAndStream(t *testing.T) {
 		}())
 	}
 	t.Logf("packed %s (%d bytes)", path, st.Size())
+}
+
+// sessionOutput reads a session's events into a growing buffer, so a test
+// can wait for the command's output and hear its exit.
+type sessionOutput struct {
+	mu    sync.Mutex
+	out   bytes.Buffer
+	exits chan int
+}
+
+func readSession(t *testing.T, s *ExecSession) *sessionOutput {
+	t.Helper()
+	o := &sessionOutput{exits: make(chan int, 4)}
+	go func() {
+		for ev, err := range s.Events() {
+			if err != nil {
+				t.Errorf("session event: %v", err)
+				return
+			}
+			switch ev.Kind {
+			case EventStdout, EventStderr:
+				o.mu.Lock()
+				o.out.Write(ev.Data)
+				o.mu.Unlock()
+			case EventExit:
+				select {
+				case o.exits <- ev.ExitCode:
+				default:
+				}
+			}
+		}
+	}()
+	return o
+}
+
+func (o *sessionOutput) text() string {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.out.String()
+}
+
+// waitFor polls the session's output until it contains want.
+func (o *sessionOutput) waitFor(t *testing.T, want string) {
+	t.Helper()
+	deadline := time.Now().Add(60 * time.Second)
+	for !strings.Contains(o.text(), want) {
+		if time.Now().After(deadline) {
+			t.Fatalf("session output %q never contained %q", o.text(), want)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+func (o *sessionOutput) exit(t *testing.T) int {
+	t.Helper()
+	select {
+	case code := <-o.exits:
+		return code
+	case <-time.After(60 * time.Second):
+		t.Fatalf("session never exited; output so far %q", o.text())
+		return -1
+	}
+}
+
+// TestE2EExecSession drives a TTY session: type into a shell, read its
+// output, resize the terminal, and see the exit event.
+func TestE2EExecSession(t *testing.T) {
+	requireE2E(t)
+	ctx := context.Background()
+	m := newE2EMachine(t, MachineConfig{Resources: ResourceSpec{CPUs: 2, MemoryMB: 1024}})
+
+	s, err := m.ExecInteractive(ctx, []string{"sh"}, &InteractiveOptions{TTY: true, Cols: 120, Rows: 40})
+	if err != nil {
+		t.Fatalf("ExecInteractive: %v", err)
+	}
+	defer s.Close()
+	out := readSession(t, s)
+
+	if err := s.WriteStdin([]byte("echo hello-session\n")); err != nil {
+		t.Fatalf("WriteStdin: %v", err)
+	}
+	out.waitFor(t, "hello-session")
+
+	// The terminal is 120x40 until resized; `stty size` reports rows cols.
+	s.WriteStdin([]byte("stty size\n"))
+	out.waitFor(t, "40 120")
+
+	if err := s.Resize(100, 30); err != nil {
+		t.Fatalf("Resize: %v", err)
+	}
+	s.WriteStdin([]byte("stty size\n"))
+	out.waitFor(t, "30 100")
+
+	s.WriteStdin([]byte("exit 0\n"))
+	if code := out.exit(t); code != 0 {
+		t.Fatalf("session exit = %d; want 0 (output %q)", code, out.text())
+	}
+
+	// A session without a TTY takes piped stdin and ends at its EOF.
+	piped, err := m.ExecInteractive(ctx, []string{"cat"}, nil)
+	if err != nil {
+		t.Fatalf("ExecInteractive cat: %v", err)
+	}
+	defer piped.Close()
+	pout := readSession(t, piped)
+	if err := piped.WriteStdin([]byte("piped-stdin\n")); err != nil {
+		t.Fatalf("WriteStdin: %v", err)
+	}
+	pout.waitFor(t, "piped-stdin")
+	if err := piped.CloseStdin(); err != nil {
+		t.Fatalf("CloseStdin: %v", err)
+	}
+	if code := pout.exit(t); code != 0 {
+		t.Fatalf("piped session exit = %d; want 0 (output %q)", code, pout.text())
+	}
+
+	// Kill ends a session that ignores its input.
+	stuck, err := m.ExecInteractive(ctx, []string{"sleep", "300"}, nil)
+	if err != nil {
+		t.Fatalf("ExecInteractive sleep: %v", err)
+	}
+	defer stuck.Close()
+	if err := stuck.Kill(); err != nil {
+		t.Fatalf("Kill: %v", err)
+	}
+	// Killed sessions end without an exit event, so Events just ends.
+	for ev, err := range stuck.Events() {
+		if err != nil {
+			t.Fatalf("killed session event: %v", err)
+		}
+		if ev.Kind == EventExit {
+			t.Fatalf("killed session reported exit %d", ev.ExitCode)
+		}
+	}
+	// A closed session takes no more stdin.
+	if err := stuck.WriteStdin([]byte("late")); err == nil {
+		t.Fatal("WriteStdin after Kill succeeded")
+	}
+}
+
+// TestE2EWorkloadLog checks the machine's workload log: a workload command
+// set at create writes it, Logs tails it, LogsFollow streams it, and the
+// console log is readable.
+func TestE2EWorkloadLog(t *testing.T) {
+	requireE2E(t)
+	ctx := context.Background()
+	// The workload is the image's command, replaced by MachineConfig.Command;
+	// its output reaches workload.log, which survives stop and restarts.
+	m := newE2EMachine(t, MachineConfig{
+		Image:     "alpine:3.20",
+		Command:   []string{"sh", "-c", "echo first-log-line; sleep 2; echo second-log-line; sleep 300"},
+		Resources: ResourceSpec{CPUs: 1, MemoryMB: 512, Network: Bool(true)},
+	})
+
+	// MachineConfig.Command replaced the image's workload: its
+	// output reaches workload.log, which survives the whole run.
+	deadline := time.Now().Add(120 * time.Second)
+	for {
+		logs, err := m.Logs(ctx, 10)
+		if err != nil {
+			t.Fatalf("Logs: %v", err)
+		}
+		if strings.Contains(logs, "first-log-line") {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("workload log %q never contained the first line", logs)
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+
+	// Follow delivers the second line as the workload writes it.
+	got := make(chan string, 1)
+	followCtx, stopFollow := context.WithCancel(ctx)
+	defer stopFollow()
+	go func() {
+		var followed strings.Builder
+		for chunk, err := range m.LogsFollow(followCtx, 10) {
+			if err != nil {
+				t.Errorf("LogsFollow: %v", err)
+				break
+			}
+			followed.Write(chunk)
+			if strings.Contains(followed.String(), "second-log-line") {
+				break
+			}
+		}
+		got <- followed.String()
+	}()
+	select {
+	case text := <-got:
+		if !strings.Contains(text, "second-log-line") {
+			t.Fatalf("followed log = %q; want the second line", text)
+		}
+	case <-time.After(120 * time.Second):
+		t.Fatal("LogsFollow never delivered the second line")
+	}
+
+	// A stopped machine's log is still readable.
+	if err := m.Stop(ctx); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+	logs, err := m.Logs(ctx, 10)
+	if err != nil || !strings.Contains(logs, "first-log-line") {
+		t.Fatalf("stopped machine's Logs = %q, %v", logs, err)
+	}
+
+	// The guest console holds the boot's own output.
+	console, err := m.ConsoleLog(ctx, 20)
+	if err != nil {
+		t.Fatalf("ConsoleLog: %v", err)
+	}
+	if console == "" {
+		t.Fatal("ConsoleLog is empty; the boot wrote nothing to the console")
+	}
+	t.Logf("console log tail: %.200q", console)
 }

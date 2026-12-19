@@ -78,9 +78,30 @@ for ev, err := range m.ExecStream(ctx, []string{"make", "test"}, nil) {
 	}
 }
 
+// Interactive sessions (local): a command that stays open while the program
+// types into it and reads its output — a shell, a REPL, a test driver.
+s, err := m.ExecInteractive(ctx, []string{"sh"}, &smol.InteractiveOptions{TTY: true})
+if err != nil { return err }
+defer s.Close()
+go func() { _, _ = s.WriteStdin([]byte("echo hi\n")) }()
+for ev, err := range s.Events() {
+	if err != nil { return err }
+	if ev.Kind == smol.EventExit { break }
+}
+s.Resize(120, 40)   // a TTY session's terminal
+s.Kill()            // or let the command exit on its own
+
 // Files.
 err = m.WriteFile(ctx, "/workspace/in.txt", []byte("hello"), 0o644)
 data, err := m.ReadFile(ctx, "/workspace/in.txt")
+
+// Logs (local): the workload's stdout and stderr, kept across restarts and
+// readable while the machine is stopped; follow it as it grows.
+text, err := m.Logs(ctx, 100)
+for chunk, err := range m.LogsFollow(ctx, 100) {
+	if err != nil { return err }
+	os.Stdout.Write(chunk)
+}
 
 // Ports: publish a guest port on a running machine, then reach it.
 p, err := m.Publish(ctx, smol.PublishOptions{Guest: 8080}) // free host port picked
@@ -165,6 +186,18 @@ and `smol.List` help a restarted process find its own machines. Set
 Local engine calls block their goroutine until the engine answers; run them
 concurrently with goroutines as you would any blocking I/O. `ctx` is checked
 before each call, and only `Exec` and `ExecStream` are cut short when it ends.
+An interactive session's `Events` blocks waiting for output and `WriteStdin`
+blocks while the command has not taken earlier input; end them with `Kill`
+or `Close` from another goroutine.
+
+### Local-only and cloud-only features
+
+`MachineConfig.Command` overrides the image entrypoint/CMD of the workload
+launched at create (empty keeps the image's own), and `Logs`, `LogsFollow`,
+`ConsoleLog` and `ExecInteractive` read and drive a local machine's own
+workload, console and terminals. All are local-only and return
+`ErrNotSupported` on the cloud target, as cloud-only features do locally
+(`Usage`, `Metrics`, jobs, shares).
 
 ## Building from source
 
