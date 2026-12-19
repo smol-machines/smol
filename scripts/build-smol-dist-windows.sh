@@ -70,6 +70,9 @@ EXE="$SMOL_ROOT/target/$TARGET/release/smol.exe"
 # ── 3. assemble the dist — everything beside smol.exe, no wrapper on Windows
 DIST="$WORK/$DIST_NAME"
 mkdir -p "$DIST"
+if [ -d "$SMOL_ROOT/volume-licenses" ]; then
+  cp -R "$SMOL_ROOT/volume-licenses" "$DIST/"
+fi
 cp "$EXE" "$DIST/smol.exe"
 cp "$ENGINE_EXTRACT/krun.dll" "$DIST/krun.dll"
 cp "$ENGINE_EXTRACT/libkrunfw.dll" "$DIST/libkrunfw.dll"

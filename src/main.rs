@@ -206,6 +206,8 @@ fn main() {
     // from the process-default CryptoProvider; with both ring and aws-lc-rs in
     // the tree, rustls 0.23 can't auto-pick one, so install ring explicitly.
     let _ = rustls::crypto::ring::default_provider().install_default();
+    #[cfg(feature = "linked-volumes")]
+    smol_cloud::filesystem::register_runtime(mighty::client::run);
 
     // Honor SMOLVM_DATA_DIR before anything computes a path, as the engine
     // binary does, so a scratch data root keeps this run off the real one.
