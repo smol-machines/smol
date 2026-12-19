@@ -160,6 +160,12 @@ smol fs create project
 smol fs mount project "$HOME/project"
 ```
 
+When you create a filesystem on Smol Cloud, the client compares connection
+latency to Los Angeles and Iowa. It sends a region preference when the
+measurements show a clear winner. The service picks the storage location,
+which stays the same when you mount from another device. Custom Cloud
+endpoints skip these measurements.
+
 Work in the folder as usual. Files load on demand and edits upload in the
 background. Browse and download published files under **Filesystems** in Smol
 Cloud. Machine disks are managed separately.

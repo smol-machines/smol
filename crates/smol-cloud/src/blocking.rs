@@ -5,6 +5,7 @@
 //! [`crate::credentials`] with its own HTTP client.
 
 mod download;
+mod placement;
 mod preflight;
 #[cfg(test)]
 mod tenant_tests;
@@ -398,10 +399,14 @@ impl Client {
     /// Register an empty filesystem volume.
     pub fn create_filesystem_volume(&self, name: &str) -> Result<()> {
         crate::filesystem::validate(name)?;
+        let mut body = serde_json::json!({"name":name});
+        if let Some(region) = placement::preferred(self.credentials.base_url()) {
+            body["preferredRegion"] = region.into();
+        }
         self.send(
             reqwest::Method::POST,
             "/v1/volumes/filesystem",
-            Body::Json(serde_json::json!({"name":name})),
+            Body::Json(body),
             REQUEST_TIMEOUT,
         )?;
         Ok(())
