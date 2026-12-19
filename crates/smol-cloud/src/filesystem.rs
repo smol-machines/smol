@@ -52,7 +52,9 @@ pub fn validate(name: &str) -> Result<()> {
 pub(crate) fn validate_shared(name: &str) -> Result<()> {
     validate(name)?;
     if name.len() > 57 {
-        return Err(failure("Shared volume names allow up to 57 characters."));
+        return Err(failure(
+            "Shared filesystem names allow up to 57 characters.",
+        ));
     }
     Ok(())
 }
@@ -184,7 +186,7 @@ fn run_control(
         if message.contains("shared conflict at ") {
             return Err(failure(&message.replace(
                 "run mighty reload DIRECTORY",
-                "run smol volume reload DIRECTORY",
+                "run smol fs reload DIRECTORY",
             )));
         }
         if matches!(action, "reload" | "commit") && !message.is_empty() {
@@ -218,7 +220,7 @@ impl MountMode {
             Self::Shared if cfg!(any(target_os = "linux", target_os = "macos")) => {
                 Ok("managed-shared")
             }
-            Self::Shared => Err(failure("Shared volumes require Linux FUSE or macOS.")),
+            Self::Shared => Err(failure("Shared filesystems require Linux FUSE or macOS.")),
             Self::Reader => Ok("managed-reader"),
             Self::Writer => Ok("managed-mobile"),
             #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -366,7 +368,7 @@ impl Mount {
         loop {
             let timeout = Duration::from_secs(90)
                 .checked_sub(start.elapsed())
-                .ok_or_else(|| failure("Volume mount timed out."))?;
+                .ok_or_else(|| failure("Filesystem mount timed out."))?;
             let msg=self.messages.recv_timeout(timeout).map_err(|_|failure("Mount failed. Check the Mighty version, permissions, network and pending edits."))?;
             if msg == "ready" {
                 return Ok(());
@@ -411,7 +413,7 @@ impl Mount {
                 Ok(false)
             } else {
                 Err(failure(
-                    "Volume provider stopped. Reopen the same volume and directory to recover.",
+                    "Filesystem provider stopped. Reopen the same filesystem and directory to recover.",
                 ))
             };
         }

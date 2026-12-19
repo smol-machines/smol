@@ -147,66 +147,74 @@ permission to exec, connect, or expect the workload to respond.
 > This reference is a map of the command surface; for authoritative flags and
 > defaults always use `smol <command> --help`.
 
-## Mighty Volumes
+## Cloud filesystems
 
-With Mighty Volumes enabled on your account, sign in and mount a folder.
-Install the managed version of Mighty alongside `smol`, on your PATH, or set
-`SMOL_MIGHTY_BIN` to its absolute path. No bucket credentials are needed.
+You can use `smol fs` or `smol filesystem` for every filesystem command.
+
+Sign in with an account that has filesystem access. The Smol distribution with
+built-in filesystem support includes the mount runtime. Choose a new or empty folder.
 
 ```bash
 smol auth login
-smol volume create project
-smol volume mount project "$HOME/project" --cache-size 20GiB
-smol volume status "$HOME/project"
-smol volume flush "$HOME/project"
-smol volume unmount "$HOME/project"
-smol volume ls
+smol fs create project
+smol fs mount project "$HOME/project"
 ```
 
-For accounts with shared volumes enabled, Linux and macOS writers can work in
-parallel. Install the protocol 4 `mighty-client` helper beside `smol` on each
-host. Shared names are separate from ordinary volumes.
+Work in the folder as usual. Files load on demand and edits upload in the
+background. Browse and download published files under **Filesystems** in Smol
+Cloud. Machine disks are managed separately.
 
 ```bash
-smol volume create builds --shared       # once per account
-smol volume ls --shared
-smol volume mount builds ./work --shared # on each host
-smol volume commit ./work                # publish now
-smol volume snapshot builds              # pin the published revision and print its ID
-smol volume reload ./work                # after closing files on the receiving host
-smol volume unmount ./work
+smol fs ls
+smol fs status "$HOME/project"
+smol fs flush "$HOME/project"
+smol fs unmount "$HOME/project"
+```
+
+Use a filesystem name to mount and the local directory to check status, flush
+or unmount. The default 20 GiB cache target applies to clean data. Adjust it
+with `--cache-size` on mount. Leave room for edits and metadata. A larger cache
+does not guarantee offline access. Flush before disconnecting and keep local
+state until edits have synced.
+
+Mounting on another machine requests write access. The previous writer
+publishes pending changes and becomes a reader. Check `smol fs status PATH`
+before editing. Use `smol fs take PATH` to request ownership again. To follow
+updates without taking ownership, mount with `--read-only`. Explicit readers
+must remount to switch modes. Windows requires ProjFS and a local NTFS folder.
+Use `--foreground` when running under a service manager.
+
+### Shared filesystems (separate provider builds)
+
+For accounts with shared filesystems enabled, Linux and macOS writers can work in
+parallel. Install the protocol 4 `mighty-client` helper beside `smol` on each
+host. Shared names are separate from ordinary filesystems.
+
+```bash
+smol fs create builds --shared       # once per account
+smol fs ls --shared
+smol fs mount builds ./work --shared # on each host
+smol fs commit ./work                # publish now
+smol fs snapshot builds              # pin the published revision and print its ID
+smol fs reload ./work                # after closing files on the receiving host
+smol fs unmount ./work
 ```
 
 Each writer sees a private view and attempts to publish every five seconds.
 On macOS, leave the mount directory and close open files before reload.
 Use separate directories for independent outputs. A conflicting edit keeps
 the entire commit private. Close files and run
-`smol volume reload ./work --keep-private` to save the rejected snapshot
+`smol fs reload ./work --keep-private` to save the rejected snapshot
 and refresh the mount. Use the returned hash with
-`smol volume checkout builds HASH ./recovered` to export the file contents
+`smol fs checkout builds HASH ./recovered` to export the file contents
 into a new directory. This export omits ownership, directory modes and extended attributes.
 
-Choose a new or empty folder. Files load as you use them. The cache target
-applies to clean data, so leave room for pending edits and metadata. The CLI
-keeps a local supervisor running to renew access. Use `--foreground` with a
-service manager. Mounting on another machine requests write access. Check
-`smol volume status` for `role=writer` before editing. The previous machine
-publishes pending changes and becomes a reader. On Windows, use a Mighty
-build with ProjFS reader support and a local NTFS folder.
-Mount with `--read-only` to follow updates without taking
-ownership. Use `smol volume take PATH` to request ownership again on a former
-writer. Explicit readers must remount to switch modes.
+### Replicated writes (separate provider builds)
 
 On Linux and macOS, add `--replica store` on the first mount of a new
-volume to synchronously replicate edits. This adds network latency.
+filesystem to synchronously replicate edits. This adds network latency.
 Upgrade every Mighty provider to a version with managed replica support
 before enabling it. Use the same flag on every mount. Only one writer can
 attach, so unmount before moving machines. If the writer crashed, confirm
 it has stopped and retry with both `--replica store` and `--recover-replica`.
-Replicated volumes cannot be mounted by ordinary or read-only clients.
-
-Background uploads take time. Flush before disconnecting. If a machine loses
-connectivity, only published changes are available elsewhere. Preserve local
-state to recover unpublished edits. Stored bytes include previous versions.
-
-Use this for a portable directory. Machine disk attachments are managed separately.
+Replicated filesystems cannot be mounted by ordinary or read-only clients.

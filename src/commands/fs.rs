@@ -1,4 +1,4 @@
-//! Mighty Volumes. VM disks keep their existing attachment semantics.
+//! Smol Cloud filesystems. VM disks keep their existing attachment semantics.
 use anyhow::{bail, Context, Result};
 use clap::{Args, Subcommand};
 use smol_cloud::filesystem::{self, Mount, MountMode};
@@ -10,7 +10,7 @@ use std::{
 };
 
 #[derive(Args)]
-pub struct VolumeCmd {
+pub struct FsCmd {
     /// Select an organization by its Smol tenant ID
     #[arg(long, global = true)]
     tenant: Option<String>,
@@ -19,7 +19,7 @@ pub struct VolumeCmd {
 }
 #[derive(Subcommand)]
 enum Action {
-    /// Register an empty managed volume
+    /// Create an empty cloud filesystem
     Create {
         name: String,
         /// Register a shared filesystem for parallel Linux and macOS writers
@@ -27,7 +27,7 @@ enum Action {
         #[cfg_attr(feature = "linked-volumes", arg(hide = true))]
         shared: bool,
     },
-    /// List volumes and stored bytes
+    /// List filesystems and stored bytes
     #[command(alias = "list")]
     Ls {
         /// List the shared filesystem namespace
@@ -35,10 +35,11 @@ enum Action {
         #[cfg_attr(feature = "linked-volumes", arg(hide = true))]
         shared: bool,
     },
-    /// Attach a volume to an empty or new directory
+    /// Mount a filesystem at a new or empty directory
     Mount {
         name: String,
         directory: PathBuf,
+        /// Local cache target for clean files. Cached files can be evicted.
         #[arg(long, default_value = "20GiB")]
         cache_size: String,
         /// Publish independent changes from parallel Linux and macOS writers
@@ -48,7 +49,7 @@ enum Action {
         /// Follow published changes without requesting ownership
         #[arg(long)]
         read_only: bool,
-        /// Replicate writes to the volume store before acknowledging them (Linux/macOS)
+        /// Replicate writes to cloud storage before acknowledging them (Linux/macOS)
         #[arg(long, value_parser = ["store"], conflicts_with = "read_only")]
         #[cfg_attr(feature = "linked-volumes", arg(hide = true))]
         replica: Option<String>,
@@ -92,20 +93,20 @@ enum Action {
     /// Publish and detach
     Unmount { directory: PathBuf },
 }
-impl VolumeCmd {
+impl FsCmd {
     pub fn run(self) -> Result<()> {
         #[cfg(feature = "linked-volumes")]
         match &self.command {
             Action::Mount {
                 replica: Some(_), ..
-            } => bail!("Replicated journals require a storage worker. No volume was mounted."),
+            } => bail!("Replicated journals require a storage worker. No filesystem was mounted."),
             Action::Create { shared: true, .. }
             | Action::Ls { shared: true }
             | Action::Mount { shared: true, .. }
             | Action::Snapshot { .. }
             | Action::Checkout { .. }
             | Action::Commit { .. }
-            | Action::Reload { .. } => bail!("Shared volumes are unavailable in this build."),
+            | Action::Reload { .. } => bail!("Shared filesystems are unavailable in this build."),
             _ => {}
         }
         let tenant = self.tenant.as_deref();
@@ -167,10 +168,13 @@ impl VolumeCmd {
                     }
                 };
                 if shared {
-                    println!("Mounted {name} at {}. Use smol volume reload to see other writers' commits.", directory.display());
+                    println!(
+                        "Mounted {name} at {}. Use smol fs reload to see other writers' commits.",
+                        directory.display()
+                    );
                 } else {
                     println!(
-                        "Mounted {name} at {}. Check smol volume status for write access.",
+                        "Mounted {name} at {}. Run smol fs status on this directory to check write access.",
                         directory.display()
                     );
                 }
@@ -249,7 +253,7 @@ fn detach(
     mode: MountMode,
 ) -> Result<()> {
     let mut cmd = Command::new(std::env::current_exe()?);
-    cmd.args(["volume", "mount", name])
+    cmd.args(["fs", "mount", name])
         .arg(dir)
         .args(["--cache-size", cache, "--foreground", "--supervisor"])
         .stdin(Stdio::null())
@@ -280,7 +284,7 @@ fn detach(
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x08000000);
     }
-    let mut child = cmd.spawn().context("Starting the volume supervisor")?;
+    let mut child = cmd.spawn().context("Starting the filesystem supervisor")?;
     let mut line = String::new();
     BufReader::new(child.stdout.take().unwrap()).read_line(&mut line)?;
     if !line.starts_with("Mounted ") {
@@ -290,4 +294,28 @@ fn detach(
     }
     print!("{line}");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::Parser;
+
+    #[test]
+    fn filesystem_commands_accept_names_and_local_paths() {
+        for args in [
+            &["ls"][..],
+            &["create", "project"],
+            &["mount", "project", "my work"],
+            &["status", "my work"],
+            &["take", "my work"],
+            &["flush", "my work"],
+            &["unmount", "my work"],
+        ] {
+            for command in ["fs", "filesystem"] {
+                let cli = crate::Cli::try_parse_from(["smol", command].iter().chain(args)).unwrap();
+                assert!(matches!(cli.command, crate::Commands::Fs(_)));
+            }
+        }
+        assert!(crate::Cli::try_parse_from(["smol", "volume", "ls"]).is_err());
+    }
 }
