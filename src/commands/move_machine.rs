@@ -57,35 +57,33 @@ impl MoveCmd {
         // failed move can resume it right where it was. A copy captures it
         // while it keeps running.
         let staged = tempfile::Builder::new().prefix("smol-move-").tempdir()?;
-        let artifact = if self.keep_local {
-            let path = staged.path().join(format!("{name}.checkpoint"));
+        let artifact = staged.path().join("move.smolcheckpoint");
+        if self.keep_local {
             eprintln!("Checkpointing '{name}'...");
             let options = smolvm::portable_checkpoint::CaptureOptions {
                 rootfs_dir: Some(smolvm::agent::AgentManager::default_rootfs_path()?),
                 ..Default::default()
             };
-            runtime.checkpoint_machine(name, &path, &options)?;
-            path
+            runtime.checkpoint_machine(name, &artifact, &options)?;
         } else {
             eprintln!("Pausing '{name}' and saving its execution...");
             runtime.pause_machine(name)?;
-            runtime
-                .list_machines()?
-                .into_iter()
-                .find(|record| record.name == name)
-                .and_then(|record| record.paused_checkpoint)
-                .ok_or_else(|| anyhow::anyhow!("'{name}' paused without a saved checkpoint"))?
-        };
+        }
 
-        let net = if self.net {
-            true
-        } else if self.no_net {
-            false
-        } else {
-            had_network(&artifact)
-        };
-        let image = cloud_image(&record);
-        let moved = upload_and_resume(&client, &artifact, name, image.as_deref(), &cloud_name, net);
+        let moved = (|| {
+            if !self.keep_local {
+                runtime.export_paused_checkpoint(name, &artifact)?;
+            }
+            let net = if self.net {
+                true
+            } else if self.no_net {
+                false
+            } else {
+                had_network(&artifact)
+            };
+            let image = cloud_image(&record);
+            upload_and_resume(&client, &artifact, name, image.as_deref(), &cloud_name, net)
+        })();
         let (checkpoint_id, machine_id) = match moved {
             Ok(ids) => ids,
             Err(error) if !self.keep_local => {
