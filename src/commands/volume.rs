@@ -24,6 +24,7 @@ enum Action {
         name: String,
         /// Register a shared filesystem for parallel Linux and macOS writers
         #[arg(long)]
+        #[cfg_attr(feature = "linked-volumes", arg(hide = true))]
         shared: bool,
     },
     /// List volumes and stored bytes
@@ -31,6 +32,7 @@ enum Action {
     Ls {
         /// List the shared filesystem namespace
         #[arg(long)]
+        #[cfg_attr(feature = "linked-volumes", arg(hide = true))]
         shared: bool,
     },
     /// Attach a volume to an empty or new directory
@@ -41,15 +43,18 @@ enum Action {
         cache_size: String,
         /// Publish independent changes from parallel Linux and macOS writers
         #[arg(long, conflicts_with_all = ["read_only", "replica", "recover_replica"])]
+        #[cfg_attr(feature = "linked-volumes", arg(hide = true))]
         shared: bool,
         /// Follow published changes without requesting ownership
         #[arg(long)]
         read_only: bool,
         /// Replicate writes to the volume store before acknowledging them (Linux/macOS)
         #[arg(long, value_parser = ["store"], conflicts_with = "read_only")]
+        #[cfg_attr(feature = "linked-volumes", arg(hide = true))]
         replica: Option<String>,
         /// Recover an interrupted replica only after stopping the previous writer
         #[arg(long, requires = "replica")]
+        #[cfg_attr(feature = "linked-volumes", arg(hide = true))]
         recover_replica: bool,
         /// Stay attached to the terminal (for service managers)
         #[arg(long)]
@@ -64,16 +69,20 @@ enum Action {
     /// Publish pending edits
     Flush { directory: PathBuf },
     /// Publish a shared writer's changes now
+    #[cfg_attr(feature = "linked-volumes", command(hide = true))]
     Commit { directory: PathBuf },
     /// Pin the latest published shared revision and print its snapshot ID
+    #[cfg_attr(feature = "linked-volumes", command(hide = true))]
     Snapshot { name: String },
     /// Export a saved shared snapshot into a new local directory
+    #[cfg_attr(feature = "linked-volumes", command(hide = true))]
     Checkout {
         name: String,
         snapshot: String,
         directory: PathBuf,
     },
     /// Load the latest shared revision after closing files
+    #[cfg_attr(feature = "linked-volumes", command(hide = true))]
     Reload {
         directory: PathBuf,
         /// Preserve a rejected snapshot before switching views
@@ -85,6 +94,20 @@ enum Action {
 }
 impl VolumeCmd {
     pub fn run(self) -> Result<()> {
+        #[cfg(feature = "linked-volumes")]
+        match &self.command {
+            Action::Mount {
+                replica: Some(_), ..
+            } => bail!("Replicated journals require a storage worker. No volume was mounted."),
+            Action::Create { shared: true, .. }
+            | Action::Ls { shared: true }
+            | Action::Mount { shared: true, .. }
+            | Action::Snapshot { .. }
+            | Action::Checkout { .. }
+            | Action::Commit { .. }
+            | Action::Reload { .. } => bail!("Shared volumes are unavailable in this build."),
+            _ => {}
+        }
         let tenant = self.tenant.as_deref();
         match self.command {
             Action::Create { name, shared } => {
