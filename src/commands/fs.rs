@@ -311,8 +311,10 @@ mod tests {
             &["flush", "my work"],
             &["unmount", "my work"],
         ] {
-            let cli = crate::Cli::try_parse_from(["smol", "fs"].iter().chain(args)).unwrap();
-            assert!(matches!(cli.command, crate::Commands::Fs(_)));
+            for command in ["fs", "filesystem"] {
+                let cli = crate::Cli::try_parse_from(["smol", command].iter().chain(args)).unwrap();
+                assert!(matches!(cli.command, crate::Commands::Fs(_)));
+            }
         }
         assert!(crate::Cli::try_parse_from(["smol", "volume", "ls"]).is_err());
     }

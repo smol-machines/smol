@@ -68,6 +68,7 @@ enum Commands {
     Cloud(commands::cloud::CloudCmd),
 
     /// Mount and manage Smol Cloud filesystems
+    #[command(visible_alias = "filesystem")]
     Fs(commands::fs::FsCmd),
 
     /// Manage CLI configuration

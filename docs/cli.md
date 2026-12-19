@@ -149,6 +149,8 @@ permission to exec, connect, or expect the workload to respond.
 
 ## Cloud filesystems
 
+You can use `smol fs` or `smol filesystem` for every filesystem command.
+
 Sign in with an account that has filesystem access. The Smol distribution with
 built-in filesystem support includes the mount runtime. Choose a new or empty folder.
 
