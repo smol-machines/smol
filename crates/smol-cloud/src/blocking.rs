@@ -339,6 +339,22 @@ impl Client {
     ) -> Result<serde_json::Value> {
         use crate::filesystem::MountMode;
         if mode != MountMode::Shared {
+            if let Some(challenge) = message.as_ref().and_then(|m| m.get("challenge")) {
+                crate::filesystem::validate(name)?;
+                if challenge["volume"] != name || challenge["reader"] != (mode == MountMode::Reader)
+                {
+                    return Err(crate::Error::new(
+                        crate::ErrorKind::Other,
+                        "Unexpected volume challenge.",
+                    ));
+                }
+                return self.json(
+                    reqwest::Method::POST,
+                    &format!("/v1/volumes/filesystem/{name}/broker"),
+                    Body::Json(challenge.clone()),
+                    std::time::Duration::from_secs(15),
+                );
+            }
             return self.filesystem_message(name, mode == MountMode::Reader, message);
         }
         crate::filesystem::validate_shared(name)?;
@@ -2487,6 +2503,25 @@ mod tests {
         assert!(client.shared_volumes().unwrap().is_empty());
         assert_eq!(client.shared_snapshot("dev").unwrap(), "a".repeat(64));
         assert_eq!(seen.load(std::sync::atomic::Ordering::SeqCst), 4);
+    }
+
+    #[test]
+    fn linked_mount_uses_only_the_selected_volume_and_mode() {
+        use crate::filesystem::MountMode;
+        let (url, seen) = scripted_routes(
+            &["POST /v1/volumes/filesystem/dev/broker"],
+            vec![("200 OK", "", "{}")],
+        );
+        let client = Client::new(Credentials::new(url, "test")).unwrap();
+        let msg = Some(serde_json::json!({"challenge":{"volume":"dev","reader":false}}));
+        assert!(client
+            .mount_message("dev", MountMode::Reader, msg.clone())
+            .is_err());
+        assert!(client
+            .mount_message("other", MountMode::Writer, msg.clone())
+            .is_err());
+        client.mount_message("dev", MountMode::Writer, msg).unwrap();
+        assert_eq!(seen.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
 
     #[test]
