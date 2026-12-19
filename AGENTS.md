@@ -128,6 +128,7 @@ Full reference in [`docs/cli.md`](docs/cli.md); `smol <command> --help` for flag
 | `smol pack …` | Build and run `.smolmachine` artifacts |
 | `smol registry …` | Container registry: login, push, pull |
 | `smol auth …` | Cloud authentication |
+| `smol fs …` | Create and mount Smol Cloud filesystems |
 | `smol cloud …` | Deploy, exec, scale, export against smolfleet |
 | `smol rollout …` | Fused policy rollouts (LoRA versions on a CUDA node) |
 | `smol config …` | Local configuration |
