@@ -7,6 +7,9 @@ use std::path::PathBuf;
 
 #[derive(Args, Debug)]
 pub struct DeployCmd {
+    /// Attach a persistent volume at a guest path. Use NAME:/ for the machine disk
+    #[arg(long, value_name = "NAME:/PATH", value_parser = super::volume::mount)]
+    pub volume: Option<serde_json::Value>,
     /// Artifact reference, e.g. `myapp:v1` or
     /// `registry.smolmachines.com/library/alpine:latest`.
     #[arg(value_name = "REFERENCE")]
@@ -263,6 +266,9 @@ impl DeployCmd {
             "env": env,
             "public": self.public,
         });
+        if let Some(mount) = self.volume {
+            body["mounts"] = serde_json::json!([mount]);
+        }
         // Publish the service port only when asked. Send just the guest port; the
         // control plane allocates the node host port. The app's URL always requires
         // a smolmachines login: owner-only by default, any signed-in user when

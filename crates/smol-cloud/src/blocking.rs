@@ -396,6 +396,40 @@ impl Client {
         )
     }
 
+    /// List the current account's machine volumes.
+    pub fn machine_volumes(&self) -> Result<Vec<crate::types::MachineVolume>> {
+        self.json(
+            reqwest::Method::GET,
+            "/v1/volumes/block",
+            Body::None,
+            REQUEST_TIMEOUT,
+        )
+    }
+
+    /// Request persistent storage explicitly. The server default is node-local.
+    pub fn create_machine_volume(
+        &self,
+        name: &str,
+        size_gb: u32,
+    ) -> Result<crate::types::MachineVolume> {
+        self.json(
+            reqwest::Method::POST,
+            "/v1/volumes/block",
+            Body::Json(serde_json::json!({"name":name,"sizeGb":size_gb,"backend":"mighty"})),
+            REQUEST_TIMEOUT,
+        )
+    }
+
+    /// Delete by immutable volume ID so a reused name cannot target another volume.
+    pub fn delete_machine_volume(&self, id: &str) -> Result<()> {
+        self.empty(
+            reqwest::Method::DELETE,
+            &format!("/v1/volumes/block/{}", encode_path(id)),
+            Body::None,
+            REQUEST_TIMEOUT,
+        )
+    }
+
     /// Register an empty filesystem volume.
     pub fn create_filesystem_volume(&self, name: &str) -> Result<()> {
         crate::filesystem::validate(name)?;
@@ -2492,6 +2526,32 @@ mod tests {
         assert!(client.shared_volumes().unwrap().is_empty());
         assert_eq!(client.shared_snapshot("dev").unwrap(), "a".repeat(64));
         assert_eq!(seen.load(std::sync::atomic::Ordering::SeqCst), 4);
+    }
+
+    #[test]
+    fn machine_volume_routes() {
+        let (url, seen) = scripted_routes(
+            &[
+                "POST /v1/volumes/block",
+                "GET /v1/volumes/block",
+                "DELETE /v1/volumes/block/vol-1",
+            ],
+            vec![
+                (
+                    "201 Created",
+                    "",
+                    r#"{"id":"vol-1","name":"work","status":"available","sizeGb":20,"durability":"durable"}"#,
+                ),
+                ("200 OK", "", "[]"),
+                ("204 No Content", "", ""),
+            ],
+        );
+        let client = Client::new(Credentials::new(url, "test")).unwrap();
+        let v = client.create_machine_volume("work", 20).unwrap();
+        assert_eq!(v.size_gb, 20);
+        assert!(client.machine_volumes().unwrap().is_empty());
+        client.delete_machine_volume(&v.id).unwrap();
+        assert_eq!(seen.load(std::sync::atomic::Ordering::SeqCst), 3);
     }
 
     #[test]
