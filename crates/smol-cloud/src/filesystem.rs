@@ -52,7 +52,9 @@ pub fn validate(name: &str) -> Result<()> {
 pub(crate) fn validate_shared(name: &str) -> Result<()> {
     validate(name)?;
     if name.len() > 57 {
-        return Err(failure("Shared filesystem names allow up to 57 characters."));
+        return Err(failure(
+            "Shared filesystem names allow up to 57 characters.",
+        ));
     }
     Ok(())
 }
