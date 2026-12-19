@@ -3,7 +3,7 @@ use anyhow::{bail, Context, Result};
 use clap::{Args, Subcommand};
 use smol_cloud::filesystem::{self, Mount, MountMode};
 use std::{
-    io::{BufRead, BufReader, Write},
+    io::{BufRead, BufReader, IsTerminal, Write},
     path::{Path, PathBuf},
     process::{Command, Stdio},
     time::Duration,
@@ -176,6 +176,9 @@ impl VolumeCmd {
                     cloud.mount_message(&name, MountMode::Shared, None).ok()
                 })?;
                 println!("Exported file contents to {}", directory.display());
+            }
+            Action::Status { directory } if std::io::stdout().is_terminal() => {
+                println!("{}", filesystem::status_summary(&directory)?)
             }
             Action::Status { directory } => {
                 println!("{}", filesystem::control("status", &directory)?)

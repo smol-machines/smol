@@ -113,12 +113,17 @@ pub fn control(action: &str, directory: &Path) -> Result<String> {
 
 /// Use a packaged provider when supplied, without searching PATH or the environment.
 pub fn control_with(bundled: Option<&Path>, action: &str, directory: &Path) -> Result<String> {
-    run_control(bundled, action, directory, false)
+    run_control(bundled, action, directory, false, false)
 }
 
 /// Save a rejected private snapshot before refreshing a shared mount.
 pub fn reload(directory: &Path, keep_private: bool) -> Result<String> {
-    run_control(None, "reload", directory, keep_private)
+    run_control(None, "reload", directory, keep_private, false)
+}
+
+/// Ask the provider for terminal guidance. Older providers return raw fields.
+pub fn status_summary(directory: &Path) -> Result<String> {
+    run_control(None, "status", directory, false, true)
 }
 
 fn run_control(
@@ -126,6 +131,7 @@ fn run_control(
     action: &str,
     directory: &Path,
     keep_private: bool,
+    summary: bool,
 ) -> Result<String> {
     if !matches!(
         action,
@@ -133,7 +139,11 @@ fn run_control(
     ) {
         return Err(failure("Unknown mount action."));
     }
-    let output = helper(bundled)?
+    let mut command = helper(bundled)?;
+    if summary {
+        command.env("MIGHTY_STATUS_FORMAT", "smol");
+    }
+    let output = command
         .args(["volume", action])
         .arg(directory)
         .args(keep_private.then_some("--keep-private"))
@@ -420,5 +430,29 @@ mod tests {
             assert!(validate(bad).is_err())
         }
         assert!(validate("dev-cache_2").is_ok());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn only_terminal_status_requests_provider_guidance() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let provider = dir.path().join("provider");
+        std::fs::write(
+            &provider,
+            r#"#!/bin/sh
+test "$1" = volume && test "$2" = status && test "$#" = 3 || exit 1
+echo "${MIGHTY_STATUS_FORMAT:-raw}"
+"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(&provider, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let bin = Some(provider.as_path());
+        let path = Path::new("my work");
+        assert_eq!(control_with(bin, "status", path).unwrap(), "raw");
+        assert_eq!(
+            run_control(bin, "status", path, false, true).unwrap(),
+            "smol"
+        );
     }
 }
