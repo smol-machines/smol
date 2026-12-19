@@ -157,7 +157,12 @@ impl CreateCmd {
     /// set of rules the engine uses on every creation path, and an option a
     /// source cannot take is refused by name instead of dropped.
     pub fn run(self) -> anyhow::Result<()> {
-        let record = smolvm_create(self.engine_args())?;
+        let mut sizes = std::collections::HashMap::new();
+        #[cfg(unix)]
+        let args = self.scoped_engine_args(&mut sizes)?;
+        #[cfg(not(unix))]
+        let args = self.engine_args();
+        let record = smolvm_create(args, &sizes)?;
         println!("Created machine: {}", record.name);
         println!("  CPUs: {}, Memory: {} MiB", record.cpus, record.mem);
         if let Some(policy) = &record.credential_policy {
@@ -170,6 +175,44 @@ impl CreateCmd {
             record.name
         );
         Ok(())
+    }
+
+    /// Only a host configured for namespaced disks can use cloud disk IDs.
+    /// A standalone host keeps its local names and can work offline.
+    #[cfg(unix)]
+    fn scoped_engine_args(
+        mut self,
+        sizes: &mut std::collections::HashMap<String, u64>,
+    ) -> anyhow::Result<Vec<String>> {
+        if self.volume.is_empty()
+            || !smolvm::settings::SmolSettings::load()?
+                .volumes
+                .require_namespace
+        {
+            return Ok(self.engine_args());
+        }
+        let (mut other, named) = smolvm::volume_spec::split_specs(&self.volume)?;
+        if named.is_empty() {
+            return Ok(self.engine_args());
+        }
+        let client = super::cloud::cloud_api()?;
+        let mut namespace = None;
+        for (name, target, ro) in named {
+            let (ns, id, size) = client.resolve_disk(&name)?;
+            anyhow::ensure!(
+                size > 0 && sizes.insert(id.clone(), size).is_none(),
+                "invalid or duplicate cloud disk"
+            );
+            if namespace.as_ref().is_some_and(|prior| prior != &ns) {
+                anyhow::bail!("account changed while resolving disks");
+            }
+            namespace = Some(ns);
+            other.push(format!("{id}:{target}{}", if ro { ":ro" } else { "" }));
+        }
+        self.volume = other;
+        let mut args = self.engine_args();
+        args.splice(0..0, ["--volume-namespace".to_owned(), namespace.unwrap()]);
+        Ok(args)
     }
 
     /// The engine's `machine create` arguments for these flags. Every field is
@@ -285,7 +328,10 @@ fn parse_port(value: &str) -> Result<String, String> {
 }
 
 /// Run the engine's `machine create` with `args` and return the record.
-fn smolvm_create(args: Vec<String>) -> anyhow::Result<smolvm::VmRecord> {
+fn smolvm_create(
+    args: Vec<String>,
+    sizes: &std::collections::HashMap<String, u64>,
+) -> anyhow::Result<smolvm::VmRecord> {
     use clap::Parser;
     #[derive(Parser)]
     #[command(name = "smol")]
@@ -298,7 +344,7 @@ fn smolvm_create(args: Vec<String>) -> anyhow::Result<smolvm::VmRecord> {
     else {
         unreachable!("the arguments name machine create");
     };
-    Ok(create.create()?)
+    Ok(create.create_with_disk_sizes(sizes)?)
 }
 
 #[cfg(test)]

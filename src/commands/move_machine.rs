@@ -52,42 +52,64 @@ impl MoveCmd {
             );
         }
 
+        #[cfg(not(unix))]
+        let moves_disks = false;
+        #[cfg(unix)]
+        let moves_disks = {
+            let mounts = smolvm::mighty_volume::recorded_mounts(&smolvm::agent::vm_data_dir(name))?;
+            if !self.keep_local {
+                for mount in &mounts {
+                    mount.volume.check_handoff()?;
+                }
+            }
+            let names: Vec<_> = mounts.iter().map(|m| m.volume.name.as_str()).collect();
+            client
+                .check_handoff(&names, !self.keep_local)
+                .map_err(|e| {
+                    anyhow::anyhow!(
+                        "cannot move the attached disks: {e}. The local machine is unchanged."
+                    )
+                })?;
+            !self.keep_local && !names.is_empty()
+        };
+
         // The checkpoint the cloud resumes. Moving pauses the local machine
         // at that exact point, so nothing it does afterwards is lost and a
         // failed move can resume it right where it was. A copy captures it
         // while it keeps running.
         let staged = tempfile::Builder::new().prefix("smol-move-").tempdir()?;
-        let artifact = if self.keep_local {
-            let path = staged.path().join(format!("{name}.checkpoint"));
+        let artifact = staged.path().join("move.smolcheckpoint");
+        if self.keep_local {
             eprintln!("Checkpointing '{name}'...");
             let options = smolvm::portable_checkpoint::CaptureOptions {
                 rootfs_dir: Some(smolvm::agent::AgentManager::default_rootfs_path()?),
                 ..Default::default()
             };
-            runtime.checkpoint_machine(name, &path, &options)?;
-            path
+            runtime.checkpoint_machine(name, &artifact, &options)?;
         } else {
             eprintln!("Pausing '{name}' and saving its execution...");
             runtime.pause_machine(name)?;
-            runtime
-                .list_machines()?
-                .into_iter()
-                .find(|record| record.name == name)
-                .and_then(|record| record.paused_checkpoint)
-                .ok_or_else(|| anyhow::anyhow!("'{name}' paused without a saved checkpoint"))?
-        };
+        }
 
-        let net = if self.net {
-            true
-        } else if self.no_net {
-            false
-        } else {
-            had_network(&artifact)
-        };
-        let image = cloud_image(&record);
-        let moved = upload_and_resume(&client, &artifact, name, image.as_deref(), &cloud_name, net);
+        let moved = (|| {
+            if !self.keep_local {
+                runtime.export_paused_checkpoint(name, &artifact)?;
+            }
+            let net = if self.net {
+                true
+            } else if self.no_net {
+                false
+            } else {
+                had_network(&artifact)
+            };
+            let image = cloud_image(&record);
+            upload_and_resume(&client, &artifact, name, image.as_deref(), &cloud_name, net)
+        })();
         let (checkpoint_id, machine_id) = match moved {
             Ok(ids) => ids,
+            Err(error) if moves_disks => {
+                anyhow::bail!("{error:#}\nThe local machine is paused. Check whether the cloud machine took its disks before resuming here. A stale pause cannot be resumed.");
+            }
             Err(error) if !self.keep_local => {
                 anyhow::bail!(
                     "{error:#}\n'{name}' is paused locally with its execution saved; \
@@ -104,6 +126,10 @@ impl MoveCmd {
             println!("'{name}' is still running here; the cloud copy is cloud/{cloud_name}.");
         } else {
             super::moved::record(name, &cloud_name, &machine_id)?;
+            if moves_disks {
+                println!("Commands on '{name}' now reach cloud/{cloud_name}. Its disks moved with it. The old local pause cannot be resumed.");
+                return Ok(());
+            }
             println!(
                 "Commands on '{name}' now reach the cloud machine. The paused copy here is \
                  'local/{name}': `smol machine resume --name {name}` runs it here again, \

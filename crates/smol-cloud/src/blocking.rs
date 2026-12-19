@@ -385,6 +385,34 @@ impl Client {
             .ok_or_else(|| crate::Error::new(crate::ErrorKind::Other, "Invalid snapshot reply."))
     }
 
+    /// Resolve a disk on a host already configured for the shared block store.
+    pub fn resolve_disk(&self, name: &str) -> Result<(String, String, u64)> {
+        self.json(
+            reqwest::Method::POST,
+            "/v1/volumes/block/resolve",
+            Body::Json(serde_json::json!(name)),
+            REQUEST_TIMEOUT,
+        )
+    }
+
+    /// Check account access before pausing or streaming a checkpoint.
+    pub fn check_handoff(&self, names: &[&str], moves: bool) -> Result<()> {
+        if names.is_empty() {
+            return Ok(());
+        }
+        let disks: Vec<_> = names
+            .iter()
+            .map(|name| serde_json::json!({"name":name,"moves":moves}))
+            .collect();
+        self.send(
+            reqwest::Method::POST,
+            "/v1/volumes/block/handoff",
+            Body::Json(serde_json::Value::Array(disks)),
+            REQUEST_TIMEOUT,
+        )?;
+        Ok(())
+    }
+
     /// List the active account's filesystem volumes.
     pub fn filesystem_volumes(&self) -> Result<Vec<crate::filesystem::FilesystemVolume>> {
         self.json(
@@ -2455,6 +2483,31 @@ mod tests {
         assert_eq!(rejected.load(std::sync::atomic::Ordering::SeqCst), 1);
         assert_eq!(client.credentials().api_key(), "jwt-new");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn disk_routes_check_before_move() {
+        let (url, seen) = scripted_routes(
+            &[
+                "POST /v1/volumes/block/resolve",
+                "POST /v1/volumes/block/handoff",
+                "POST /v1/volumes/block/handoff",
+            ],
+            vec![
+                ("200 OK", "", r#"["tenant","vol-1",8]"#),
+                ("204 No Content", "", ""),
+                ("422 Unprocessable Entity", "", "wrong disk"),
+            ],
+        );
+        let client = Client::new(Credentials::new(url, "test")).unwrap();
+        client.check_handoff(&[], true).unwrap();
+        assert_eq!(
+            client.resolve_disk("work").unwrap(),
+            ("tenant".into(), "vol-1".into(), 8)
+        );
+        client.check_handoff(&["tenant.vol-1"], true).unwrap();
+        assert!(client.check_handoff(&["work"], true).is_err());
+        assert_eq!(seen.load(std::sync::atomic::Ordering::SeqCst), 3);
     }
 
     #[test]
