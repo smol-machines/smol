@@ -135,6 +135,9 @@ fi
 # ── 3. assemble the dist directory ──────────────────────────────────────────
 DIST="$WORK/$DIST_NAME"
 mkdir -p "$DIST"
+if [ -d "$SMOL_ROOT/volume-licenses" ]; then
+  cp -R "$SMOL_ROOT/volume-licenses" "$DIST/"
+fi
 cp "$SCRIPT_DIR/smol-wrapper.sh" "$DIST/smol"; chmod +x "$DIST/smol"
 cp "$BIN" "$DIST/smol-bin"; chmod +x "$DIST/smol-bin"
 cp -a "$LIB_DIR" "$DIST/lib"

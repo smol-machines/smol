@@ -57,7 +57,50 @@ pub(crate) fn validate_shared(name: &str) -> Result<()> {
     Ok(())
 }
 
+const RUNTIME_ARG: &str = "_volume-runtime";
+static LINKED_RUNTIME: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+
+/// Call once at CLI startup, before parsing user commands. The same executable
+/// serves the mount in a separate process with grants supplied only over stdin.
+pub fn register_runtime(run: fn(Vec<String>) -> std::process::ExitCode) {
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new(RUNTIME_ARG)) {
+        let code = run(std::env::args().skip(2).collect());
+        std::process::exit(if code == std::process::ExitCode::SUCCESS {
+            0
+        } else {
+            1
+        });
+    }
+    let _ = LINKED_RUNTIME.set(());
+}
+
 fn helper(bundled: Option<&Path>) -> Result<Command> {
+    let mut command = provider(bundled, LINKED_RUNTIME.get().is_some())?;
+    for (key, _) in std::env::vars_os() {
+        let k = key.to_string_lossy().to_ascii_uppercase();
+        if ["SMOL", "MIGHTY_", "AWS_", "GOOGLE_"]
+            .iter()
+            .any(|p| k.starts_with(p))
+        {
+            command.env_remove(key);
+        }
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x08000000);
+    }
+    Ok(command)
+}
+
+fn provider(bundled: Option<&Path>, linked: bool) -> Result<Command> {
+    if linked && bundled.is_none() {
+        let path = std::env::current_exe()
+            .map_err(|_| failure("Cannot locate the current executable."))?;
+        let mut command = Command::new(path);
+        command.arg(RUNTIME_ARG);
+        return Ok(command);
+    }
     let exe = if cfg!(windows) {
         "mighty.exe"
     } else {
@@ -88,22 +131,7 @@ fn helper(bundled: Option<&Path>) -> Result<Command> {
         .ok_or_else(|| {
             failure("Install Mighty next to this app or set SMOL_MIGHTY_BIN to its absolute path.")
         })?;
-    let mut command = Command::new(path);
-    for (key, _) in std::env::vars_os() {
-        let k = key.to_string_lossy().to_ascii_uppercase();
-        if ["SMOL", "MIGHTY_", "AWS_", "GOOGLE_"]
-            .iter()
-            .any(|p| k.starts_with(p))
-        {
-            command.env_remove(key);
-        }
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(0x08000000);
-    }
-    Ok(command)
+    Ok(Command::new(path))
 }
 
 /// Query or control a local mount even after logout.
@@ -396,6 +424,13 @@ impl Mount {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn linked_runtime_reexecutes_only_the_current_binary() {
+        let command = provider(None, true).unwrap();
+        assert_eq!(command.get_program(), std::env::current_exe().unwrap());
+        assert_eq!(command.get_args().collect::<Vec<_>>(), [RUNTIME_ARG]);
+        assert!(provider(Some(Path::new("missing")), true).is_err());
+    }
     #[test]
     fn missing_bundle_never_falls_back_to_a_system_provider() {
         let dir = tempfile::tempdir().unwrap();

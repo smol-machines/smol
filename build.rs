@@ -70,6 +70,8 @@ fn link_krun() {
 }
 
 fn main() {
+    // The private release workspace supplies this feature and its path dependency.
+    println!("cargo:rustc-check-cfg=cfg(feature, values(\"linked-volumes\"))");
     // Build scripts run on the HOST, so `cfg!(target_os)` here describes the
     // build machine, not the artifact. A Linux/macOS → Windows cross build must
     // NOT emit the Unix libkrun link args: on Windows, libkrun (krun.dll) is
