@@ -2168,7 +2168,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/volumes/block": {
+    "/v1/account/filesystem-browser": {
         parameters: {
             query?: never;
             header?: never;
@@ -2176,23 +2176,19 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * List block volumes.
-         * @description Returns every persistent block volume in the caller's tenant. Requires volume:read.
+         * Check the signed-in person's filesystem browser permission.
+         * @description Requires an enabled personal login and filesystem read access. A key cannot substitute for the login.
          */
-        get: operations["block_volume_list"];
+        get: operations["filesystem_browser_access"];
         put?: never;
-        /**
-         * Create a block volume.
-         * @description Creates a persistent block volume that can be mounted into machines. Requires volume:create.
-         */
-        post: operations["block_volume_create"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/v1/volumes/block/{id}": {
+    "/v1/filesystems": {
         parameters: {
             query?: never;
             header?: never;
@@ -2200,38 +2196,14 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Get a block volume.
-         * @description Returns one volume's configuration and attachment state. Requires volume:read.
-         */
-        get: operations["block_volume_get"];
-        put?: never;
-        post?: never;
-        /**
-         * Delete a block volume.
-         * @description Removes an unattached volume and its data. Requires volume:delete.
-         */
-        delete: operations["block_volume_delete"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/volumes/filesystem": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * List Mighty filesystem volumes.
+         * List filesystems.
          * @description Returns registered names and stored bytes including retained history. Requires volume:read.
          */
         get: operations["filesystem_list"];
         put?: never;
         /**
-         * Register a filesystem volume.
-         * @description Reserves the name in the selected account. The first mount initializes the volume. Requires volume:read and volume:create.
+         * Register a filesystem.
+         * @description Reserves the name in the selected account. The first mount initializes the filesystem. Requires volume:read and volume:create.
          */
         post: operations["filesystem_create"];
         delete?: never;
@@ -2240,7 +2212,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/volumes/filesystem/{name}/access": {
+    "/v1/filesystems/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete a filesystem and schedule data removal.
+         * @description Requires volume:read, volume:create and volume:delete. A writer blocks deletion unless force is true. Cleanup applies only to the removed filesystem instance.
+         */
+        delete: operations["filesystem_delete"];
+        options?: never;
+        head?: never;
+        /**
+         * Set the history window for a filesystem.
+         * @description Requires volume:read and volume:create. The window controls retention of superseded snapshot references. Zero preserves them indefinitely.
+         */
+        patch: operations["filesystem_update"];
+        trace?: never;
+    };
+    "/v1/filesystems/{name}/access": {
         parameters: {
             query?: never;
             header?: never;
@@ -2250,8 +2246,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Request filesystem volume access.
-         * @description Returns short-lived access for one registered volume. Do not store the response. Requires volume:read and, for writable mounts, volume:create.
+         * Request filesystem access.
+         * @description Returns short-lived access for one registered filesystem. Do not store the response. Requires volume:read and, for writable mounts, volume:create.
          */
         post: operations["filesystem_access"];
         delete?: never;
@@ -2260,7 +2256,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/volumes/filesystem/{name}/session": {
+    "/v1/filesystems/{name}/session": {
         parameters: {
             query?: never;
             header?: never;
@@ -2270,11 +2266,109 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Coordinate a filesystem volume mount.
+         * Coordinate a filesystem mount.
          * @description Observe the published snapshot, request ownership, renew a lease, publish conditionally or release after draining writes. Only observation permits volume:read without volume:create.
          */
         post: operations["filesystem_session"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{id}/filesystems": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Switch filesystems on for a tenant.
+         * @description Lets an account that does not pay yet use filesystems, from its
+         *     next request. An account that pays needs no switch. Requires the `admin` scope.
+         */
+        put: operations["tenant_filesystem_volumes_enable"];
+        post?: never;
+        /**
+         * Remove a tenant's filesystems switch.
+         * @description Removes an operator's switch. An account that pays keeps its filesystems, and grants
+         *     already issued run to expiry. Requires the `admin` scope.
+         */
+        delete: operations["tenant_filesystem_volumes_disable"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenants/{id}/filesystems/browser": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Enable filesystem browsing for one login.
+         * @description Requires admin scope. The subject must belong to this personal account. Replaces the previous login without granting volume access.
+         */
+        put: operations["tenant_filesystem_browser_enable"];
+        post?: never;
+        /**
+         * Disable filesystem browsing for a personal account.
+         * @description Requires admin scope. Existing mounts keep their permissions.
+         */
+        delete: operations["tenant_filesystem_browser_disable"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/volumes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List machine volumes.
+         * @description Returns every persistent machine volume in the caller's tenant. Requires volume:read.
+         */
+        get: operations["block_volume_list"];
+        put?: never;
+        /**
+         * Create a machine volume.
+         * @description Creates a persistent machine volume that can be mounted into machines. Requires volume:create.
+         */
+        post: operations["block_volume_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/volumes/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get a machine volume.
+         * @description Returns one volume's configuration and attachment state. Requires volume:read.
+         */
+        get: operations["block_volume_get"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete a machine volume.
+         * @description Removes an unattached volume and its data. Requires volume:delete.
+         */
+        delete: operations["block_volume_delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -2723,6 +2817,12 @@ export interface components {
         };
         CreateFilesystemVolume: {
             name: string;
+            /**
+             * Format: int32
+             * @description Days to keep superseded snapshot references. Zero keeps all references.
+             *     Defaults to 30.
+             */
+            retentionDays?: number | null;
         };
         CreateMachineRequest: {
             /** Format: int64 */
@@ -3009,6 +3109,11 @@ export interface components {
         };
         FilesystemVolume: {
             name: string;
+            /**
+             * Format: int32
+             * @description Days to keep superseded snapshot references. Zero keeps all references.
+             */
+            retentionDays: number;
             /** Format: int64 */
             storedBytes: number;
         };
@@ -3492,6 +3597,15 @@ export interface components {
          *     `myapp:v1` push reference to `tenants/<tenantId>/myapp:v1`.
          */
         MeResponse: {
+            /**
+             * Format: int32
+             * @description Tracked checkpoint restore protocol supported by this control: version 1
+             *     provides durable receipts, guarded start/resume and guest boot identity.
+             *     Missing or zero means clients must not pause a source for this protocol.
+             */
+            checkpointRestoreVersion?: number;
+            /** @description This account can use persistent machine volumes on Mighty. */
+            machineVolumes?: boolean;
             /**
              * @description The OCI repository namespace this identity may push to
              *     (`tenants/<tenantId>`), ready to prefix onto a repo name.
@@ -4177,6 +4291,18 @@ export interface components {
              * @description Upper bound of this band in micros; `null` = the final, unbounded band.
              */
             upToMicros?: number | null;
+        };
+        /** @description The authenticated login to allow on a personal account. */
+        FilesystemBrowserLogin: {
+            subject: string;
+        };
+        /** @description A change to a filesystem volume's settings. */
+        UpdateFilesystemVolume: {
+            /**
+             * Format: int32
+             * @description Days to keep superseded snapshot references. Zero keeps all references.
+             */
+            retentionDays: number;
         };
     };
     responses: never;
@@ -12913,7 +13039,7 @@ export interface operations {
             };
         };
     };
-    block_volume_list: {
+    filesystem_browser_access: {
         parameters: {
             query?: never;
             header?: never;
@@ -12922,201 +13048,14 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description List block volumes */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["VolumeInfo"][];
-                };
-            };
-            /** @description Missing or invalid API key */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Key lacks the required scope */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Rate limited; retry after the Retry-After header */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Internal error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    block_volume_create: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["CreateVolumeRequest"];
-            };
-        };
-        responses: {
-            /** @description Volume created */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["VolumeInfo"];
-                };
-            };
-            /** @description Missing or invalid API key */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Key lacks the required scope */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Rate limited; retry after the Retry-After header */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Internal error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    block_volume_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Volume id */
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Volume */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["VolumeInfo"];
-                };
-            };
-            /** @description Missing or invalid API key */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Key lacks the required scope */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Not found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Rate limited; retry after the Retry-After header */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Internal error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    block_volume_delete: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Volume id */
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Volume deleted */
+            /** @description Browser available */
             204: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
             };
-            /** @description Missing or invalid API key */
+            /** @description Login required */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -13125,7 +13064,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Key lacks the required scope */
+            /** @description Browser access denied */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -13134,7 +13073,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Not found */
+            /** @description Filesystems unavailable */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -13143,7 +13082,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Rate limited; retry after the Retry-After header */
+            /** @description Rate limited */
             429: {
                 headers: {
                     [name: string]: unknown;
@@ -13154,6 +13093,15 @@ export interface operations {
             };
             /** @description Internal error */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Account settings unavailable */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -13172,7 +13120,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Registered volumes */
+            /** @description Registered filesystems */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -13190,7 +13138,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Missing permission */
+            /** @description Missing permission; or a limited credential (code limited_credential) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -13199,7 +13147,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Volumes disabled */
+            /** @description Filesystems disabled */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -13257,7 +13205,193 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Invalid volume name */
+            /** @description Invalid filesystem name */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Missing permission; or a limited credential (code limited_credential) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Filesystems disabled */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Volume already exists */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Rate limited */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Storage unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    filesystem_delete: {
+        parameters: {
+            query?: {
+                /** @description Also remove a filesystem with an active writer */
+                force?: boolean;
+            };
+            header?: never;
+            path: {
+                /** @description Volume name */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deletion accepted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Missing permission */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Volume not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Volume busy or changed */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Rate limited */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Storage unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    filesystem_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Volume name */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateFilesystemVolume"];
+            };
+        };
+        responses: {
+            /** @description Updated filesystem */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FilesystemVolume"];
+                };
+            };
+            /** @description Invalid window */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -13284,7 +13418,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Volumes disabled */
+            /** @description Volume not found */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -13293,7 +13427,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Volume already exists */
+            /** @description Volume changed */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -13366,7 +13500,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Missing permission */
+            /** @description Missing permission; or a limited credential (code limited_credential) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -13456,7 +13590,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Missing permission */
+            /** @description Missing permission; or a limited credential (code limited_credential) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -13503,6 +13637,551 @@ export interface operations {
             };
             /** @description Storage unavailable */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    tenant_filesystem_volumes_enable: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Tenant id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Switched on */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing or invalid API key */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Key lacks the required scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Rate limited; retry after the Retry-After header */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    tenant_filesystem_volumes_disable: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Tenant id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Switch removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing or invalid API key */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Key lacks the required scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The tenant had no switch */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Rate limited; retry after the Retry-After header */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    tenant_filesystem_browser_enable: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Personal tenant id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FilesystemBrowserLogin"];
+            };
+        };
+        responses: {
+            /** @description Browser enabled */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Login does not match */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Admin scope required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Tenant not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Rate limited */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Account settings unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    tenant_filesystem_browser_disable: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Personal tenant id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Browser disabled */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Admin scope required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Tenant not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Rate limited */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Account settings unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    block_volume_list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description List machine volumes */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VolumeInfo"][];
+                };
+            };
+            /** @description Missing or invalid API key */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Key lacks the required scope; or a limited credential (code limited_credential) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Rate limited; retry after the Retry-After header */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    block_volume_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateVolumeRequest"];
+            };
+        };
+        responses: {
+            /** @description Volume created */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VolumeInfo"];
+                };
+            };
+            /** @description Missing or invalid API key */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Key lacks the required scope; or a limited credential (code limited_credential) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Rate limited; retry after the Retry-After header */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    block_volume_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Volume id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Volume */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VolumeInfo"];
+                };
+            };
+            /** @description Missing or invalid API key */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Key lacks the required scope; or a limited credential (code limited_credential) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Rate limited; retry after the Retry-After header */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    block_volume_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Volume id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Volume deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing or invalid API key */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Key lacks the required scope; or a limited credential (code limited_credential) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Rate limited; retry after the Retry-After header */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal error */
+            500: {
                 headers: {
                     [name: string]: unknown;
                 };
