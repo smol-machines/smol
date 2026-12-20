@@ -18,16 +18,8 @@ pub struct FilesystemVolume {
     pub name: String,
     /// Stored object bytes across all versions.
     pub stored_bytes: u64,
-}
-
-/// Keep this capability in memory only. Never print it.
-#[derive(serde::Deserialize, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Grant {
-    bucket: String,
-    prefix: String,
-    access_token: String,
-    expires_in: u64,
+    /// Several writers commit to it, each from its own branch.
+    pub shared: bool,
 }
 
 fn failure(message: &str) -> Error {
@@ -215,18 +207,19 @@ pub enum MountMode {
 }
 
 impl MountMode {
-    fn provider(self) -> Result<&'static str> {
+    /// The flags `mighty-client managed-mount` takes for this mode.
+    fn flags(self) -> Result<&'static [&'static str]> {
         match self {
             Self::Shared if cfg!(any(target_os = "linux", target_os = "macos")) => {
-                Ok("managed-shared")
+                Ok(&["--shared"])
             }
             Self::Shared => Err(failure("Shared filesystems require Linux FUSE or macOS.")),
-            Self::Reader => Ok("managed-reader"),
-            Self::Writer => Ok("managed-mobile"),
+            Self::Reader => Ok(&["--reader"]),
+            Self::Writer => Ok(&[]),
             #[cfg(any(target_os = "linux", target_os = "macos"))]
-            Self::Replicated => Ok("managed-replicated"),
+            Self::Replicated => Ok(&["--replica"]),
             #[cfg(any(target_os = "linux", target_os = "macos"))]
-            Self::RecoverReplica => Ok("managed-recover"),
+            Self::RecoverReplica => Ok(&["--replica", "--recover-replica"]),
             #[cfg(not(any(target_os = "linux", target_os = "macos")))]
             _ => Err(failure("Managed replication requires Linux or macOS.")),
         }
@@ -240,24 +233,6 @@ pub struct Mount {
     messages: Receiver<String>,
 }
 impl Mount {
-    /// Wait until the provider confirms the directory is mounted.
-    pub fn start(name: &str, path: &Path, cache: &str, grant: Grant) -> Result<Self> {
-        Self::start_with(None, name, path, cache, grant)
-    }
-    /// Use the host application’s bundled Mighty binary when available.
-    pub fn start_with(
-        bundled: Option<&Path>,
-        name: &str,
-        path: &Path,
-        cache: &str,
-        grant: Grant,
-    ) -> Result<Self> {
-        let mut first = Some(grant);
-        Self::spawn(bundled, name, path, cache, "managed", |_| {
-            serde_json::to_value(first.take()?).ok()
-        })
-    }
-
     /// Start a volume and service control-plane requests until ready.
     /// None requests a storage grant. Some carries a lease or shared revision request for this volume.
     pub fn attach(
@@ -275,7 +250,7 @@ impl Mount {
         };
         Self::attach_with_mode(bundled, name, path, cache, mode, broker)
     }
-    /// Start a mobile mount without falling back to a weaker durability policy.
+    /// Start a mount in exactly this mode, never falling back to a weaker one.
     pub fn attach_with_mode(
         bundled: Option<&Path>,
         name: &str,
@@ -287,7 +262,15 @@ impl Mount {
         if mode == MountMode::Shared {
             validate_shared(name)?;
         }
-        Self::spawn(bundled, name, path, cache, mode.provider()?, broker)
+        Self::spawn(
+            bundled,
+            name,
+            path,
+            cache,
+            "managed-mount",
+            mode.flags()?,
+            broker,
+        )
     }
     /// Export a pinned shared snapshot, renewing scoped access until completion.
     pub fn checkout_shared(
@@ -297,7 +280,7 @@ impl Mount {
         mut renew: impl FnMut() -> Option<Value>,
     ) -> Result<()> {
         validate_shared(name)?;
-        MountMode::Shared.provider()?;
+        MountMode::Shared.flags()?;
         if snapshot.len() != 64 || !snapshot.bytes().all(|c| c.is_ascii_hexdigit()) {
             return Err(failure("Expected a saved snapshot hash."));
         }
@@ -307,7 +290,8 @@ impl Mount {
             name,
             path,
             snapshot,
-            "managed-shared-checkout",
+            "managed-checkout",
+            &[],
             &mut broker,
         )?;
         while job.service(&mut broker).map_err(|_| {
@@ -325,14 +309,16 @@ impl Mount {
         name: &str,
         path: &Path,
         cache: &str,
-        mode: &str,
+        command: &str,
+        flags: &[&str],
         mut broker: impl FnMut(Option<Value>) -> Option<Value>,
     ) -> Result<Self> {
         validate(name)?;
         let mut child = helper(bundled)?
-            .args([mode, name])
+            .args([command, name])
             .arg(path)
             .arg(cache)
+            .args(flags)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -397,12 +383,7 @@ impl Mount {
             .write_all(&line)
             .map_err(|_| failure("Volume provider stopped."))
     }
-    /// Service a pending renewal. Returns false when the provider exits.
-    pub fn poll(&mut self, renew: impl FnOnce() -> Option<Grant>) -> Result<bool> {
-        let mut renew = Some(renew);
-        self.service(|_| serde_json::to_value(renew.take()?()?).ok())
-    }
-    /// Service grants and ownership requests for a mobile mount.
+    /// Service grants and ownership requests for a mount.
     pub fn service(&mut self, broker: impl FnMut(Option<Value>) -> Option<Value>) -> Result<bool> {
         if let Some(status) = self
             .child
@@ -442,22 +423,22 @@ mod tests {
         assert_eq!(helper(Some(&provider)).unwrap().get_program(), provider);
     }
     #[test]
-    fn provider_modes_are_distinct() {
-        if cfg!(any(target_os = "linux", target_os = "macos")) {
-            assert_eq!(MountMode::Shared.provider().unwrap(), "managed-shared");
-        } else {
-            assert!(MountMode::Shared.provider().is_err());
-        }
-        assert_eq!(MountMode::Writer.provider().unwrap(), "managed-mobile");
-        assert_eq!(MountMode::Reader.provider().unwrap(), "managed-reader");
+    fn each_mode_mounts_with_its_own_flags() {
+        let unix = cfg!(any(target_os = "linux", target_os = "macos"));
+        assert_eq!(MountMode::Writer.flags().unwrap(), &[] as &[&str]);
+        assert_eq!(MountMode::Reader.flags().unwrap(), &["--reader"]);
         for (mode, expected) in [
-            (MountMode::Replicated, "managed-replicated"),
-            (MountMode::RecoverReplica, "managed-recover"),
+            (MountMode::Shared, &["--shared"][..]),
+            (MountMode::Replicated, &["--replica"][..]),
+            (
+                MountMode::RecoverReplica,
+                &["--replica", "--recover-replica"][..],
+            ),
         ] {
-            if cfg!(any(target_os = "linux", target_os = "macos")) {
-                assert_eq!(mode.provider().unwrap(), expected);
+            if unix {
+                assert_eq!(mode.flags().unwrap(), expected);
             } else {
-                assert!(mode.provider().is_err());
+                assert!(mode.flags().is_err());
             }
         }
     }
