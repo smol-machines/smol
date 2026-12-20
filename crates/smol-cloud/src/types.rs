@@ -906,3 +906,19 @@ mod tests {
         assert!(unset.get("arch").is_none());
     }
 }
+
+/// A named volume that can be attached to a cloud machine.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MachineVolume {
+    /// Immutable identifier used for deletion.
+    pub id: String,
+    /// Account-local name used when mounting.
+    pub name: String,
+    /// Configured capacity in GB.
+    pub size_gb: u32,
+    /// Current attachment or cleanup state.
+    pub status: String,
+    /// Whether contents survive loss of the host.
+    pub durability: String,
+}

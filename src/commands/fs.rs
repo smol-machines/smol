@@ -316,6 +316,9 @@ mod tests {
                 assert!(matches!(cli.command, crate::Commands::Fs(_)));
             }
         }
-        assert!(crate::Cli::try_parse_from(["smol", "volume", "ls"]).is_err());
+        let cli = crate::Cli::try_parse_from(["smol", "volume", "ls"]).unwrap();
+        assert!(matches!(cli.command, crate::Commands::Volume(_)));
+        assert!(crate::Cli::try_parse_from(["smol", "volume", "mount", "project", "dir"]).is_err());
+        assert!(crate::Cli::try_parse_from(["smol", "disk", "ls"]).is_err());
     }
 }

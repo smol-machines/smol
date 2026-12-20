@@ -147,6 +147,23 @@ permission to exec, connect, or expect the workload to respond.
 > This reference is a map of the command surface; for authoritative flags and
 > defaults always use `smol <command> --help`.
 
+## Storage
+
+Use **Filesystems** for portable files (`smol fs` or `smol filesystem`).
+Use **Volumes** for persistent storage on one cloud machine at a time.
+On accounts with volume access, run
+
+```sh
+smol volume create work --size 20
+smol cloud deploy registry.smolmachines.com/library/alpine:latest --volume work:/workspace
+smol volume ls
+```
+
+Only files under the mount persist in the volume. Use `--volume work:/`
+instead when creating a machine whose entire disk should persist.
+Delete the machine and wait for the volume to become available to reuse it.
+To permanently delete a volume, run `smol volume rm <id> --yes`.
+
 ## Cloud filesystems
 
 You can use `smol fs` or `smol filesystem` for every filesystem command.
