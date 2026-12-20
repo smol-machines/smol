@@ -174,7 +174,7 @@ fn run_control(
         command.env("MIGHTY_STATUS_FORMAT", "smol");
     }
     let output = command
-        .args(["volume", action])
+        .args(["managed-control", action])
         .arg(directory)
         .args(keep_private.then_some("--keep-private"))
         .stdin(Stdio::null())
@@ -478,7 +478,7 @@ mod tests {
         std::fs::write(
             &provider,
             r#"#!/bin/sh
-test "$1" = volume && test "$2" = status && test "$#" = 3 || exit 1
+test "$1" = managed-control && test "$2" = status && test "$#" = 3 || exit 1
 echo "${MIGHTY_STATUS_FORMAT:-raw}"
 "#,
         )
