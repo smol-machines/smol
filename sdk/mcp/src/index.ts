@@ -211,6 +211,12 @@ server.registerTool(
       cpus: z.number().int().min(1).max(64).default(2),
       memoryMb: z.number().int().min(256).default(2048),
       network: z.boolean().default(true),
+      networkBackend: z
+        .enum(["tsi", "virtio-net"])
+        .optional()
+        .describe(
+          "How the guest reaches the network. Omit to let the engine choose: tsi, or virtio-net when allowHosts or credentials need it. Pick virtio-net for a real eth0 with open access. Ignored on the cloud target.",
+        ),
       allowHosts: z
         .array(z.string())
         .optional()
@@ -239,6 +245,7 @@ server.registerTool(
           cpus: args.cpus,
           memoryMb: args.memoryMb,
           network: args.network,
+          ...(args.networkBackend ? { networkBackend: args.networkBackend } : {}),
           ...(args.allowHosts ? { allowHosts: args.allowHosts } : {}),
         },
         ...(args.credentials?.length ? { credentials: credentialsNamed(args.credentials) } : {}),
