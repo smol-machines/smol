@@ -159,11 +159,12 @@ smol cloud deploy registry.smolmachines.com/library/alpine:latest --volume work:
 smol volume ls
 ```
 
-New volumes default to 128 TiB of sparse capacity. Stored bytes count toward
+Data volumes default to 128 TiB of sparse capacity. Stored bytes count toward
 your plan. Use `--size 20` for a smaller 20 GiB volume.
 
 Only files under the mount persist in the volume. Use `--volume work:/`
-instead when creating a machine whose entire disk should persist.
+instead when creating a machine whose entire disk should persist. On first
+use at `/`, the machine’s disk setting determines the size of the root disk.
 Delete the machine and wait for the volume to become available to reuse it.
 To permanently delete a volume, run `smol volume rm <id> --yes`.
 
