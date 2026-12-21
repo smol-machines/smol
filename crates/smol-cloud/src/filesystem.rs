@@ -398,7 +398,11 @@ impl Mount {
         let reason = self
             .last_error
             .lock()
-            .map(|l| l.trim_start_matches("Error: ").trim_end_matches('.').to_string())
+            .map(|l| {
+                l.trim_start_matches("Error: ")
+                    .trim_end_matches('.')
+                    .to_string()
+            })
             .unwrap_or_default();
         if reason.is_empty() {
             failure(
