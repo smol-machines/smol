@@ -154,10 +154,13 @@ Use **Volumes** for persistent storage on one cloud machine at a time.
 On accounts with volume access, run
 
 ```sh
-smol volume create work --size 20
+smol volume create work
 smol cloud deploy registry.smolmachines.com/library/alpine:latest --volume work:/workspace
 smol volume ls
 ```
+
+New volumes default to 128 TiB of sparse capacity. Stored bytes count toward
+your plan. Use `--size 20` for a smaller 20 GiB volume.
 
 Only files under the mount persist in the volume. Use `--volume work:/`
 instead when creating a machine whose entire disk should persist.
