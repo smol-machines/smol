@@ -13,12 +13,14 @@ pub struct MoveCmd {
     #[arg(long = "as", value_name = "NAME")]
     pub cloud_name: Option<String>,
 
-    /// Give the cloud machine outbound network access (default: the same as
-    /// the local machine had).
+    /// Request open outbound access for the cloud machine (default: open if the
+    /// local machine has outbound access, else blocked). A machine that limits
+    /// its outbound access needs this or `--no-net`: a move does not carry the
+    /// limit over.
     #[arg(long, conflicts_with = "no_net")]
     pub net: bool,
 
-    /// Restore the cloud machine with networking blocked.
+    /// Request a blocked network for the cloud machine.
     #[arg(long)]
     pub no_net: bool,
 
@@ -37,6 +39,14 @@ impl MoveCmd {
             .into_iter()
             .find(|record| record.name == name)
             .ok_or_else(|| anyhow::anyhow!("no local machine named '{name}'"))?;
+
+        if !self.net && !self.no_net && limits_outbound(&record) {
+            anyhow::bail!(
+                "'{name}' limits its outbound access, and a move does not carry that limit \
+                 over; pass `--net` to request open outbound access for the cloud machine, or \
+                 `--no-net` to request a blocked network. '{name}' is unchanged here"
+            );
+        }
 
         // Refuse a taken name before touching the machine: finding it after
         // pausing and uploading wastes the upload and stops the work.
@@ -169,6 +179,23 @@ fn registry_image(image: &str) -> bool {
     !is_local_ref(image) && matches!(classify(image), ImageSource::Registry(_))
 }
 
+/// Whether `record` has a network with less than open outbound access, which the
+/// `open` or `blocked` a move requests cannot describe.
+fn limits_outbound(record: &smolvm::config::VmRecord) -> bool {
+    use smolvm_protocol::RuleAction;
+    let plan = record.launch_network_plan();
+    // An empty allow list denies everything, so its presence is the limit.
+    record.allowed_cidrs.is_some()
+        || record.dns_filter_hosts.is_some()
+        || record.block_private.is_some()
+        || record
+            .egress_rules
+            .iter()
+            .any(|rule| rule.action != RuleAction::Allow)
+        // Published ports without `--net` accept connections but open none.
+        || (plan.has_network() && !plan.outbound)
+}
+
 /// Whether the checkpointed machine had network access, from its manifest.
 fn had_network(artifact: &std::path::Path) -> bool {
     smolvm_pack::packer::read_manifest_from_sidecar(artifact)
@@ -180,8 +207,9 @@ fn had_network(artifact: &std::path::Path) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{cloud_image, registry_image};
+    use super::{cloud_image, limits_outbound, registry_image};
     use smolvm::config::VmRecord;
+    use smolvm_protocol::{EgressRule, RuleAction};
 
     #[test]
     fn only_registry_images_are_named_to_the_cloud() {
@@ -216,5 +244,56 @@ mod tests {
         record.image = Some("local:fb22a65e".into());
         record.image_origin = Some("./app.tar".into());
         assert_eq!(cloud_image(&record), None);
+    }
+
+    // A limit missed here moves to a cloud machine requested as open.
+    #[test]
+    fn a_limit_on_outbound_access_is_seen_before_a_move() {
+        let machine = |network: bool, ports: &[(u16, u16)]| {
+            VmRecord::new("m".into(), 1, 512, vec![], ports.to_vec(), network)
+        };
+        let open_but = |change: &dyn Fn(&mut VmRecord)| {
+            let mut record = machine(true, &[]);
+            change(&mut record);
+            record
+        };
+        let rule = |action| EgressRule {
+            transport: None,
+            cidr: Some("192.0.2.0/24".into()),
+            ports: None,
+            action,
+        };
+        for (limit, record) in [
+            (
+                "CIDRs",
+                open_but(&|r| r.allowed_cidrs = Some(vec!["10.0.0.0/8".into()])),
+            ),
+            ("deny all", open_but(&|r| r.allowed_cidrs = Some(vec![]))),
+            (
+                "hosts",
+                open_but(&|r| r.dns_filter_hosts = Some(vec!["example.com".into()])),
+            ),
+            (
+                "private ranges",
+                open_but(&|r| r.block_private = Some(vec![])),
+            ),
+            (
+                "denied CIDR",
+                open_but(&|r| r.egress_rules = vec![rule(RuleAction::Deny)]),
+            ),
+            ("published ports only", machine(false, &[(8080, 80)])),
+        ] {
+            assert!(limits_outbound(&record), "{limit}");
+        }
+        for (network, record) in [
+            ("none", machine(false, &[])),
+            ("open", machine(true, &[(8080, 80)])),
+            (
+                "open, UDP allow",
+                open_but(&|r| r.egress_rules = vec![rule(RuleAction::Allow)]),
+            ),
+        ] {
+            assert!(!limits_outbound(&record), "{network}");
+        }
     }
 }
