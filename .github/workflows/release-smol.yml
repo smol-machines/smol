@@ -118,9 +118,15 @@ jobs:
           [ -f "engine-asset/$asset" ] || { echo "::error::engine asset $asset not found in $ENGINE_VERSION"; exit 1; }
           echo "ENGINE_TARBALL=$PWD/engine-asset/$asset" >> "$GITHUB_ENV"
 
+      - name: Download mighty-client (filesystem mount helper)
+        env:
+          GH_TOKEN: ${{ secrets.MIGHTY_RELEASES_TOKEN }}
+        run: bash scripts/fetch-mighty-client.sh ${{ matrix.platform }} "$RUNNER_TEMP/mighty-client"
+
       - name: Build self-contained bundle
         # NOTE: no GH_TOKEN here — the assets are already downloaded (ENGINE_TARBALL).
         env:
+          MIGHTY_CLIENT_DIR: ${{ runner.temp }}/mighty-client
           SMOLVM_ENGINE_VERSION: ${{ env.ENGINE_VERSION }}
           TARGET: ${{ matrix.target }}
           USE_ZIG: ${{ matrix.use_zig }}
@@ -202,8 +208,14 @@ jobs:
           [ -f "engine-asset/$asset" ] || { echo "::error::engine Windows asset $asset not found in $ENGINE_VERSION"; exit 1; }
           echo "ENGINE_ZIP=$PWD/engine-asset/$asset" >> "$GITHUB_ENV"
 
+      - name: Download mighty-client (filesystem mount helper)
+        env:
+          GH_TOKEN: ${{ secrets.MIGHTY_RELEASES_TOKEN }}
+        run: bash scripts/fetch-mighty-client.sh windows-x86_64 "$RUNNER_TEMP/mighty-client"
+
       - name: Build self-contained Windows bundle
         env:
+          MIGHTY_CLIENT_DIR: ${{ runner.temp }}/mighty-client
           SMOLVM_ENGINE_VERSION: ${{ env.ENGINE_VERSION }}
         run: bash scripts/build-smol-dist-windows.sh
 
@@ -239,6 +251,13 @@ jobs:
             ls dist/smol-*-"$p".tar.gz >/dev/null 2>&1 || { echo "::error::missing $p tarball — refusing to publish a partial release"; exit 1; }
           done
           ls dist/smol-*-windows-x86_64.zip >/dev/null 2>&1 || { echo "::error::missing windows-x86_64 zip — refusing to publish a partial release"; exit 1; }
+      - name: Verify every bundle carries the filesystem mount helper
+        shell: bash
+        run: |
+          for f in dist/smol-*.tar.gz; do
+            tar -tzf "$f" | grep -q '/mighty-client$' || { echo "::error::$f has no mighty-client"; exit 1; }
+          done
+          unzip -l dist/smol-*-windows-x86_64.zip | grep -q '/mighty-client.exe$' || { echo "::error::the Windows zip has no mighty-client.exe"; exit 1; }
       - name: Verify checksums
         shell: bash
         run: |

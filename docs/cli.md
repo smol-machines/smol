@@ -168,8 +168,8 @@ To permanently delete a volume, run `smol volume rm <id> --yes`.
 
 You can use `smol fs` or `smol filesystem` for every filesystem command.
 
-Sign in with an account that has filesystem access. The Smol distribution with
-built-in filesystem support includes the mount runtime. Choose a new or empty folder.
+Sign in with an account that has filesystem access. The `smol` download includes
+the mount helper, `mighty-client`, beside `smol`. Choose a new or empty folder.
 
 ```bash
 smol auth login
@@ -194,6 +194,10 @@ smol fs flush "$HOME/project"
 smol fs unmount "$HOME/project"
 ```
 
+`smol fs rm NAME --yes` permanently deletes a filesystem and its data. Unmount
+every writer first, or add `--force`: a writer that is still attached then
+fails its next publish.
+
 Use a filesystem name to mount and the local directory to check status, flush
 or unmount. The default 20 GiB cache target applies to clean data. Adjust it
 with `--cache-size` on mount. Leave room for edits and metadata. A larger cache
@@ -207,11 +211,10 @@ updates without taking ownership, mount with `--read-only`. Explicit readers
 must remount to switch modes. Windows requires ProjFS and a local NTFS folder.
 Use `--foreground` when running under a service manager.
 
-### Shared filesystems (separate provider builds)
+### Shared filesystems
 
 For accounts with shared filesystems enabled, Linux and macOS writers can work in
-parallel. Install the protocol 4 `mighty-client` helper beside `smol` on each
-host. Shared names are separate from ordinary filesystems.
+parallel. Shared names are separate from ordinary filesystems.
 
 ```bash
 smol fs create builds --shared       # once per account
@@ -232,12 +235,11 @@ and refresh the mount. Use the returned hash with
 `smol fs checkout builds HASH ./recovered` to export the file contents
 into a new directory. This export omits ownership, directory modes and extended attributes.
 
-### Replicated writes (separate provider builds)
+### Replicated writes
 
 On Linux and macOS, add `--replica store` on the first mount of a new
 filesystem to synchronously replicate edits. This adds network latency.
-Upgrade every Mighty provider to a version with managed replica support
-before enabling it. Use the same flag on every mount. Only one writer can
+Use the same flag on every mount. Only one writer can
 attach, so unmount before moving machines. If the writer crashed, confirm
 it has stopped and retry with both `--replica store` and `--recover-replica`.
 Replicated filesystems cannot be mounted by ordinary or read-only clients.
