@@ -254,10 +254,15 @@ jobs:
       - name: Verify every bundle carries the filesystem mount helper
         shell: bash
         run: |
+          # List to a file first: grep -q exits at the first match, and under pipefail
+          # the lister's SIGPIPE then fails a bundle that does carry the helper.
           for f in dist/smol-*.tar.gz; do
-            tar -tzf "$f" | grep -q '/mighty-client$' || { echo "::error::$f has no mighty-client"; exit 1; }
+            tar -tzf "$f" > contents.txt
+            grep -q '/mighty-client$' contents.txt || { echo "::error::$f has no mighty-client"; exit 1; }
           done
-          unzip -l dist/smol-*-windows-x86_64.zip | grep -q '/mighty-client.exe$' || { echo "::error::the Windows zip has no mighty-client.exe"; exit 1; }
+          unzip -l dist/smol-*-windows-x86_64.zip > contents.txt
+          grep -q '/mighty-client.exe$' contents.txt || { echo "::error::the Windows zip has no mighty-client.exe"; exit 1; }
+          rm contents.txt
       - name: Verify checksums
         shell: bash
         run: |
