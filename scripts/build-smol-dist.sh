@@ -139,6 +139,11 @@ if [ -d "$SMOL_ROOT/volume-licenses" ]; then
   cp -R "$SMOL_ROOT/volume-licenses" "$DIST/"
 fi
 cp "$SCRIPT_DIR/smol-wrapper.sh" "$DIST/smol"; chmod +x "$DIST/smol"
+# The filesystem mount helper `smol fs mount` runs from beside smol-bin (scripts/fetch-mighty-client.sh).
+if [ -n "${MIGHTY_CLIENT_DIR:-}" ]; then
+  cp "$MIGHTY_CLIENT_DIR/mighty-client" "$DIST/mighty-client"; chmod +x "$DIST/mighty-client"
+  mkdir -p "$DIST/licenses" && cp -R "$MIGHTY_CLIENT_DIR/licenses/mighty" "$DIST/licenses/"
+fi
 cp "$BIN" "$DIST/smol-bin"; chmod +x "$DIST/smol-bin"
 cp -a "$LIB_DIR" "$DIST/lib"
 cp -a "$ENGINE_EXTRACT/agent-rootfs" "$DIST/agent-rootfs"   # preserves busybox symlinks + /sbin/init

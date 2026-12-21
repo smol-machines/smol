@@ -74,6 +74,11 @@ if [ -d "$SMOL_ROOT/volume-licenses" ]; then
   cp -R "$SMOL_ROOT/volume-licenses" "$DIST/"
 fi
 cp "$EXE" "$DIST/smol.exe"
+# The filesystem mount helper `smol fs mount` runs from beside smol.exe (scripts/fetch-mighty-client.sh).
+if [ -n "${MIGHTY_CLIENT_DIR:-}" ]; then
+  cp "$MIGHTY_CLIENT_DIR/mighty-client.exe" "$DIST/mighty-client.exe"
+  mkdir -p "$DIST/licenses" && cp -R "$MIGHTY_CLIENT_DIR/licenses/mighty" "$DIST/licenses/"
+fi
 cp "$ENGINE_EXTRACT/krun.dll" "$DIST/krun.dll"
 cp "$ENGINE_EXTRACT/libkrunfw.dll" "$DIST/libkrunfw.dll"
 cp "$ENGINE_EXTRACT/agent-rootfs.tar.gz" "$DIST/agent-rootfs.tar.gz"

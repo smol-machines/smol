@@ -407,6 +407,19 @@ impl Client {
         )
     }
 
+    /// Delete a filesystem and its data. Refused while a writer is attached unless
+    /// `force`. Sent once: a retry could delete a filesystem recreated under the name.
+    pub fn delete_filesystem_volume(&self, name: &str, force: bool) -> Result<()> {
+        crate::filesystem::validate(name)?;
+        let path = if force {
+            format!("/v1/filesystems/{name}?force=true")
+        } else {
+            format!("/v1/filesystems/{name}")
+        };
+        self.send_checked(&reqwest::Method::DELETE, &path, &Body::None, REQUEST_TIMEOUT)?;
+        Ok(())
+    }
+
     /// Register an empty filesystem volume.
     pub fn create_filesystem_volume(&self, name: &str) -> Result<()> {
         crate::filesystem::validate(name)?;
@@ -2498,6 +2511,33 @@ mod tests {
         assert_eq!(shared[0].name, "dev");
         assert_eq!(client.shared_snapshot("dev").unwrap(), "a".repeat(64));
         assert_eq!(seen.load(std::sync::atomic::Ordering::SeqCst), 4);
+    }
+
+    #[test]
+    fn filesystem_delete_is_sent_once() {
+        let (url, seen) = scripted_routes(
+            &[
+                "DELETE /v1/filesystems/dev",
+                "DELETE /v1/filesystems/dev?force=true",
+                "DELETE /v1/filesystems/dev",
+            ],
+            vec![
+                (
+                    "409 Conflict",
+                    "",
+                    r#"{"status":409,"code":"conflict","detail":"unmount the writer before deleting this filesystem"}"#,
+                ),
+                ("202 Accepted", "", ""),
+                UNAVAILABLE,
+            ],
+        );
+        let client = Client::new(Credentials::new(url, "test")).unwrap();
+        assert!(client.delete_filesystem_volume("dev", false).is_err());
+        client.delete_filesystem_volume("dev", true).unwrap();
+        // A retried delete could remove a filesystem recreated under the same name.
+        assert!(client.delete_filesystem_volume("dev", false).is_err());
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        assert_eq!(seen.load(std::sync::atomic::Ordering::SeqCst), 3);
     }
 
     #[test]

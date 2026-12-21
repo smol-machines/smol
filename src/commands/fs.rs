@@ -35,6 +35,17 @@ enum Action {
         #[cfg_attr(feature = "linked-volumes", arg(hide = true))]
         shared: bool,
     },
+    /// Permanently delete a filesystem and its data
+    #[command(alias = "delete")]
+    Rm {
+        name: String,
+        /// Confirm permanent deletion
+        #[arg(long, required = true)]
+        yes: bool,
+        /// Delete even while a writer is attached; its next publish fails
+        #[arg(long)]
+        force: bool,
+    },
     /// Mount a filesystem at a new or empty directory
     Mount {
         name: String,
@@ -111,6 +122,13 @@ impl FsCmd {
         }
         let tenant = self.tenant.as_deref();
         match self.command {
+            Action::Rm { name, yes, force } => {
+                if !yes {
+                    bail!("Pass --yes to permanently delete this filesystem");
+                }
+                client(tenant)?.delete_filesystem_volume(&name, force)?;
+                println!("Deleted {name}");
+            }
             Action::Create { name, shared } => {
                 let cloud = client(tenant)?;
                 if shared {
