@@ -416,7 +416,12 @@ impl Client {
         } else {
             format!("/v1/filesystems/{name}")
         };
-        self.send_checked(&reqwest::Method::DELETE, &path, &Body::None, REQUEST_TIMEOUT)?;
+        self.send_checked(
+            &reqwest::Method::DELETE,
+            &path,
+            &Body::None,
+            REQUEST_TIMEOUT,
+        )?;
         Ok(())
     }
 
