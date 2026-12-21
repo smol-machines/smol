@@ -231,6 +231,8 @@ pub struct Mount {
     child: Child,
     input: ChildStdin,
     messages: Receiver<String>,
+    /// The provider's last stderr line, shown when the mount fails.
+    last_error: std::sync::Arc<std::sync::Mutex<String>>,
 }
 impl Mount {
     /// Start a volume and service control-plane requests until ready.
@@ -321,11 +323,28 @@ impl Mount {
             .args(flags)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(Stdio::piped())
             .spawn()
             .map_err(|_| failure("Could not start Mighty."))?;
         let input = child.stdin.take().unwrap();
         let stdout = child.stdout.take().unwrap();
+        // Drained for the mount's lifetime so the provider never blocks on a full pipe.
+        let stderr = child.stderr.take().unwrap();
+        let last_error = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+        let keep = last_error.clone();
+        std::thread::spawn(move || {
+            for line in BufReader::new(stderr)
+                .lines()
+                .map_while(std::result::Result::ok)
+            {
+                let line = line.trim();
+                if !line.is_empty() {
+                    if let Ok(mut last) = keep.lock() {
+                        *last = line.chars().take(300).collect();
+                    }
+                }
+            }
+        });
         let (tx, rx) = mpsc::sync_channel(2);
         std::thread::spawn(move || {
             for line in BufReader::new(stdout)
@@ -341,6 +360,7 @@ impl Mount {
             child,
             input,
             messages: rx,
+            last_error,
         };
         if let Err(e) = mount.handshake(&mut broker) {
             let _ = mount.child.kill();
@@ -355,11 +375,37 @@ impl Mount {
             let timeout = Duration::from_secs(90)
                 .checked_sub(start.elapsed())
                 .ok_or_else(|| failure("Filesystem mount timed out."))?;
-            let msg=self.messages.recv_timeout(timeout).map_err(|_|failure("Mount failed. Check the Mighty version, permissions, network and pending edits."))?;
+            let msg = match self.messages.recv_timeout(timeout) {
+                Ok(msg) => msg,
+                Err(_) => return Err(self.mount_failed()),
+            };
             if msg == "ready" {
                 return Ok(());
             }
             self.answer(msg, &mut *broker)?;
+        }
+    }
+    /// The provider exited or went quiet before mounting: report its own reason.
+    fn mount_failed(&mut self) -> Error {
+        // Its last stderr line arrives just after stdout closes.
+        for _ in 0..20 {
+            if !matches!(self.child.try_wait(), Ok(None)) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        std::thread::sleep(Duration::from_millis(50));
+        let reason = self
+            .last_error
+            .lock()
+            .map(|l| l.trim_start_matches("Error: ").trim_end_matches('.').to_string())
+            .unwrap_or_default();
+        if reason.is_empty() {
+            failure(
+                "Mount failed. Check the Mighty version, permissions, network and pending edits.",
+            )
+        } else {
+            failure(&format!("Mount failed: {reason}."))
         }
     }
     fn answer(
