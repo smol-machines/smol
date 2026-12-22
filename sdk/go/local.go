@@ -2,16 +2,17 @@ package smol
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"iter"
+	"math"
 	"net"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -568,6 +569,10 @@ func (t *localTransport) consoleLog(ctx context.Context, tail int) (string, erro
 
 // execInteractive starts an interactive exec session on the local engine.
 func (t *localTransport) execInteractive(ctx context.Context, command []string, opts *InteractiveOptions) (interactiveSession, error) {
+	// Zero is the default size.
+	if opts != nil && (!terminalCells(opts.Cols) || !terminalCells(opts.Rows)) {
+		return nil, invalidConfig("InteractiveOptions.Cols and Rows must be between 0 and 65535.")
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -575,6 +580,7 @@ func (t *localTransport) execInteractive(ctx context.Context, command []string, 
 		return nil, err
 	}
 	args := map[string]any{"name": t.n, "command": command, "options": toNativeInteractive(opts)}
+	// ctx cannot cut the start short, only refuse it above.
 	var id uint64
 	if err := callInto("session_open", args, &id); err != nil {
 		return nil, err
@@ -605,17 +611,27 @@ func toNativeInteractive(o *InteractiveOptions) map[string]any {
 	return n
 }
 
+// terminalCells reports whether n fits a terminal dimension.
+func terminalCells(n int) bool { return n >= 0 && n <= math.MaxUint16 }
+
 // localSession drives one native exec session by its id.
 type localSession struct {
 	id uint64
+	// writing keeps concurrent writes whole: the core sends a large one in
+	// pieces.
+	writing sync.Mutex
 }
 
 func (s *localSession) ref() map[string]any { return map[string]any{"id": s.id} }
 
 func (s *localSession) writeStdin(ctx context.Context, data []byte) error {
-	return localCall(ctx, "session_write", map[string]any{
-		"id": s.id, "data": base64.StdEncoding.EncodeToString(data),
-	}, nil)
+	s.writing.Lock()
+	defer s.writing.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	_, _, err := callBytes("session_write", s.ref(), data, false)
+	return err
 }
 
 func (s *localSession) closeStdin(ctx context.Context) error {
@@ -623,8 +639,8 @@ func (s *localSession) closeStdin(ctx context.Context) error {
 }
 
 func (s *localSession) resize(ctx context.Context, cols, rows int) error {
-	if cols <= 0 || rows <= 0 {
-		return invalidConfig("Resize needs positive columns and rows.")
+	if cols == 0 || rows == 0 || !terminalCells(cols) || !terminalCells(rows) {
+		return invalidConfig("Resize needs columns and rows between 1 and 65535.")
 	}
 	return localCall(ctx, "session_resize", map[string]any{
 		"id": s.id, "cols": cols, "rows": rows,

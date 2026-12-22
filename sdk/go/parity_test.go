@@ -224,6 +224,10 @@ func TestCloudLocalOnlyMethodsNotSupported(t *testing.T) {
 	if _, err := m.ExecInteractive(ctx, []string{"sh"}, &InteractiveOptions{TTY: true}); !errors.Is(err, ErrNotSupported) {
 		t.Fatalf("cloud ExecInteractive = %v, want ErrNotSupported", err)
 	}
+	withCommand := MachineConfig{Image: "alpine:3.20", Command: []string{"sh"}}
+	if _, err := Create(ctx, withCommand, &ConnectOptions{Target: TargetCloud, BaseURL: srv.URL, APIKey: "smk_parity"}); !errors.Is(err, ErrNotSupported) {
+		t.Fatalf("cloud Create with a Command = %v, want ErrNotSupported", err)
+	}
 	if _, err := m.ConsoleLog(ctx, 10); !errors.Is(err, ErrNotSupported) {
 		t.Fatalf("cloud ConsoleLog = %v, want ErrNotSupported", err)
 	}
@@ -249,6 +253,24 @@ func TestExecInteractiveNeedsACommand(t *testing.T) {
 	} {
 		if _, err := m.ExecInteractive(ctx, nil, nil); !errors.Is(err, ErrInvalidConfig) {
 			t.Errorf("ExecInteractive with no command = %v, want ErrInvalidConfig", err)
+		}
+	}
+}
+
+// A terminal size the engine cannot represent is refused, not truncated.
+func TestTerminalSizeIsValidated(t *testing.T) {
+	ctx := context.Background()
+	m := &Machine{t: &localTransport{n: "x"}}
+	for _, size := range [][2]int{{-1, 24}, {80, -1}, {65536, 24}, {80, 65536}} {
+		opts := &InteractiveOptions{TTY: true, Cols: size[0], Rows: size[1]}
+		if _, err := m.ExecInteractive(ctx, []string{"sh"}, opts); !errors.Is(err, ErrInvalidConfig) {
+			t.Errorf("ExecInteractive at %v = %v, want ErrInvalidConfig", size, err)
+		}
+	}
+	s := &ExecSession{&localSession{}}
+	for _, size := range [][2]int{{0, 24}, {80, 0}, {-1, 24}, {65536, 24}, {80, 65536}} {
+		if err := s.Resize(size[0], size[1]); !errors.Is(err, ErrInvalidConfig) {
+			t.Errorf("Resize to %v = %v, want ErrInvalidConfig", size, err)
 		}
 	}
 }

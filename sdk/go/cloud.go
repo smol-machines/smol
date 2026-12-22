@@ -1612,6 +1612,10 @@ func createCloud(ctx context.Context, cfg MachineConfig, c ConnectOptions) (tran
 	if cfg.User != "" {
 		return nil, notSupported("User is local-only.")
 	}
+	// Refuse rather than silently run the image's own command.
+	if len(cfg.Command) > 0 {
+		return nil, notSupported("Command is local-only; the cloud target runs the image's own entrypoint and command.")
+	}
 	conn, err := cloudConnFor(c, "cloud target")
 	if err != nil {
 		return nil, err

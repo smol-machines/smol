@@ -490,7 +490,7 @@ type ExecEvent struct {
 // stays open while the program writes its stdin and reads its output: a
 // shell, a REPL, a test driver. See Machine.ExecInteractive.
 type InteractiveOptions struct {
-	// Env adds environment variables, layered under the machine's own.
+	// Env adds environment variables, layered over the machine's own.
 	Env map[string]string
 	// Workdir is the working directory inside the machine or container; the
 	// machine's when empty.
@@ -531,7 +531,8 @@ type ExecSession struct {
 
 // WriteStdin forwards data to the command's stdin. It blocks while the
 // command has not taken earlier input — the session's backpressure — and
-// returns an error once the session has ended.
+// returns an error once the session has ended. Concurrent writes do not
+// interleave. Writing no bytes does nothing; CloseStdin ends the input.
 func (s *ExecSession) WriteStdin(data []byte) error {
 	return s.s.writeStdin(context.Background(), data)
 }
@@ -549,8 +550,10 @@ func (s *ExecSession) Resize(cols, rows int) error {
 }
 
 // Events yields the session's output as ExecEvent values — stdout, stderr,
-// then a final exit event — blocking for each as it arrives. The sequence
-// ends after the exit event, after Kill, or with an error. Leaving the loop
+// then a final exit event — blocking for each as it arrives. A session cut
+// off before its command exits, as by a machine stop, ends with an
+// EventError event instead. The sequence ends after that last event, or
+// without one after Kill or Close. Leaving the loop
 // early only stops reading; the command keeps running (held back once its
 // output window fills), so call Kill or Close to end it.
 func (s *ExecSession) Events() iter.Seq2[ExecEvent, error] {

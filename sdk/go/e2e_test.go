@@ -538,6 +538,60 @@ func TestE2EExecSession(t *testing.T) {
 		t.Fatalf("piped session exit = %d; want 0 (output %q)", code, pout.text())
 	}
 
+	// An empty write is not end of input, and a write past the guest's 16 MiB
+	// frame limit arrives whole.
+	big, err := m.ExecInteractive(ctx, []string{"wc", "-c"}, nil)
+	if err != nil {
+		t.Fatalf("ExecInteractive wc: %v", err)
+	}
+	defer big.Close()
+	bout := readSession(t, big)
+	const size = 20 << 20
+	for _, data := range [][]byte{nil, make([]byte, size)} {
+		if err := big.WriteStdin(data); err != nil {
+			t.Fatalf("WriteStdin of %d bytes: %v", len(data), err)
+		}
+	}
+	if err := big.CloseStdin(); err != nil {
+		t.Fatalf("CloseStdin: %v", err)
+	}
+	if code := bout.exit(t); code != 0 || strings.TrimSpace(bout.text()) != fmt.Sprint(size) {
+		t.Fatalf("wc -c = %d %q; want %d bytes", code, bout.text(), size)
+	}
+
+	// Close from another goroutine ends a waiting reader without an error,
+	// and a reader that comes later too.
+	closed, err := m.ExecInteractive(ctx, []string{"sleep", "300"}, nil)
+	if err != nil {
+		t.Fatalf("ExecInteractive sleep: %v", err)
+	}
+	ended := make(chan error, 1)
+	go func() {
+		ev, err := closed.NextEvent()
+		if ev != nil {
+			err = fmt.Errorf("unexpected event %+v", *ev)
+		}
+		ended <- err
+	}()
+	time.Sleep(200 * time.Millisecond)
+	if err := closed.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	select {
+	case err := <-ended:
+		if err != nil {
+			t.Fatalf("NextEvent across Close: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("Close did not release a waiting reader")
+	}
+	if ev, err := closed.NextEvent(); ev != nil || err != nil {
+		t.Fatalf("NextEvent after Close = %v, %v; want the end", ev, err)
+	}
+	if err := closed.WriteStdin([]byte("late")); !errors.Is(err, ErrConflict) {
+		t.Fatalf("WriteStdin after Close = %v; want ErrConflict", err)
+	}
+
 	// Kill ends a session that ignores its input.
 	stuck, err := m.ExecInteractive(ctx, []string{"sleep", "300"}, nil)
 	if err != nil {
@@ -638,4 +692,71 @@ func TestE2EWorkloadLog(t *testing.T) {
 		t.Fatal("ConsoleLog is empty; the boot wrote nothing to the console")
 	}
 	t.Logf("console log tail: %.200q", console)
+}
+
+// TestE2ERecordUpdates changes a machine's environment and labels, and checks
+// that a session sees the machine's settings under its own.
+func TestE2ERecordUpdates(t *testing.T) {
+	requireE2E(t)
+	ctx := context.Background()
+	m := newE2EMachine(t, MachineConfig{
+		Env:       map[string]string{"OLD": "1"},
+		Labels:    map[string]string{"keep": "a", "drop": "b"},
+		Resources: ResourceSpec{CPUs: 1, MemoryMB: 512},
+	})
+
+	if err := m.SetEnv(ctx, map[string]string{"A": "machine", "B": "machine"}); err != nil {
+		t.Fatalf("SetEnv: %v", err)
+	}
+	s, err := m.ExecInteractive(ctx, []string{"sh", "-c", `echo "[$OLD][$A][$B]"; pwd`},
+		&InteractiveOptions{Env: map[string]string{"B": "session"}, Workdir: "/tmp"})
+	if err != nil {
+		t.Fatalf("ExecInteractive: %v", err)
+	}
+	defer s.Close()
+	out := readSession(t, s)
+	if code := out.exit(t); code != 0 || out.text() != "[][machine][session]\n/tmp\n" {
+		t.Fatalf("session = %d %q", code, out.text())
+	}
+
+	added := "c"
+	if err := m.SetLabels(ctx, map[string]*string{"drop": nil, "new": &added}); err != nil {
+		t.Fatalf("SetLabels: %v", err)
+	}
+	machines, err := List(ctx, &ConnectOptions{Target: TargetLocal}, ListOptions{})
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	found := false
+	for _, info := range machines {
+		if info.Name == m.Name() {
+			found = true
+			if len(info.Labels) != 2 || info.Labels["keep"] != "a" || info.Labels["new"] != "c" {
+				t.Fatalf("labels = %v", info.Labels)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("List has no %q", m.Name())
+	}
+
+	// A stop cuts a session off: its last event is an error, not an exit.
+	cut, err := m.ExecInteractive(ctx, []string{"sleep", "300"}, nil)
+	if err != nil {
+		t.Fatalf("ExecInteractive sleep: %v", err)
+	}
+	defer cut.Close()
+	if err := m.Stop(ctx); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+	var last *ExecEvent
+	for ev, err := range cut.Events() {
+		if err != nil {
+			t.Fatalf("cut-off session: %v", err)
+		}
+		last = &ev
+	}
+	if last == nil || last.Kind != EventError {
+		t.Fatalf("a session cut off by a stop ended with %+v; want an error event", last)
+	}
 }

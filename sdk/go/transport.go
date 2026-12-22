@@ -11,10 +11,6 @@ import (
 	"time"
 )
 
-// transport is the seam that lets one Machine API drive either the embedded
-// local engine or the Smol Cloud control plane, chosen at connect time.
-// Features a backend lacks return ErrNotSupported.
-
 // interactiveSession is the transport-level face of one interactive exec
 // session; ExecSession is the public wrapper. next returns nil once the
 // session has ended and every event was read.
@@ -27,6 +23,9 @@ type interactiveSession interface {
 	close(ctx context.Context) error
 }
 
+// transport is the seam that lets one Machine API drive either the embedded
+// local engine or the Smol Cloud control plane, chosen at connect time.
+// Features a backend lacks return ErrNotSupported.
 type transport interface {
 	name() string
 	machineID() string

@@ -83,20 +83,30 @@ for ev, err := range m.ExecStream(ctx, []string{"make", "test"}, nil) {
 s, err := m.ExecInteractive(ctx, []string{"sh"}, &smol.InteractiveOptions{TTY: true})
 if err != nil { return err }
 defer s.Close()
-go func() { _, _ = s.WriteStdin([]byte("echo hi\n")) }()
-for ev, err := range s.Events() {
+go func() {
+	_ = s.Resize(120, 40) // a TTY session's terminal
+	_ = s.WriteStdin([]byte("echo hi\n"))
+	_ = s.WriteStdin([]byte("exit\n")) // or end it with s.Kill()
+}()
+for ev, err := range s.Events() { // ends once the command exits
 	if err != nil { return err }
-	if ev.Kind == smol.EventExit { break }
+	switch ev.Kind {
+	case smol.EventStdout, smol.EventStderr:
+		os.Stdout.Write(ev.Data)
+	case smol.EventExit:
+		fmt.Println("exited", ev.ExitCode)
+	case smol.EventError:
+		return errors.New(ev.Message)
+	}
 }
-s.Resize(120, 40)   // a TTY session's terminal
-s.Kill()            // or let the command exit on its own
 
 // Files.
 err = m.WriteFile(ctx, "/workspace/in.txt", []byte("hello"), 0o644)
 data, err := m.ReadFile(ctx, "/workspace/in.txt")
 
-// Logs (local): the workload's stdout and stderr, kept across restarts and
-// readable while the machine is stopped; follow it as it grows.
+// Logs: the workload's stdout and stderr. A local machine's are kept across
+// restarts, readable while it is stopped, and can be followed as they grow,
+// until the loop is left or ctx ends.
 text, err := m.Logs(ctx, 100)
 for chunk, err := range m.LogsFollow(ctx, 100) {
 	if err != nil { return err }
@@ -193,7 +203,7 @@ or `Close` from another goroutine.
 ### Local-only and cloud-only features
 
 `MachineConfig.Command` overrides the image entrypoint/CMD of the workload
-launched at create (empty keeps the image's own), and `Logs`, `LogsFollow`,
+launched at create (empty keeps the image's own), and `LogsFollow`,
 `ConsoleLog` and `ExecInteractive` read and drive a local machine's own
 workload, console and terminals. All are local-only and return
 `ErrNotSupported` on the cloud target, as cloud-only features do locally

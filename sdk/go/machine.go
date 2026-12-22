@@ -441,7 +441,9 @@ func (m *Machine) Logs(ctx context.Context, tail int) (string, error) {
 // LogsFollow streams the machine's workload log as the workload writes it,
 // after first yielding its last tail lines (100 when tail is zero; a
 // negative tail yields the whole log first). Each yielded chunk is raw log
-// bytes. Local only.
+// bytes. It keeps waiting for more, also while the machine is stopped, until
+// the loop is left or ctx ends, which it yields as an error. The log rotates
+// at 10 MiB, so output rotated away before it was read is skipped. Local only.
 func (m *Machine) LogsFollow(ctx context.Context, tail int) iter.Seq2[[]byte, error] {
 	if tail == 0 {
 		tail = 100
@@ -464,7 +466,8 @@ func (m *Machine) ConsoleLog(ctx context.Context, tail int) (string, error) {
 //
 // Drain Events from one goroutine while another pumps WriteStdin; see
 // ExecSession for the concurrency and backpressure rules. Always Close the
-// session when done. Local only.
+// session when done. ctx is checked before the start only: cancelling it later
+// does not end the session. Local only.
 func (m *Machine) ExecInteractive(ctx context.Context, command []string, opts *InteractiveOptions) (*ExecSession, error) {
 	if len(command) == 0 {
 		return nil, invalidConfig("ExecInteractive needs a command.")
