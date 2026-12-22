@@ -179,6 +179,12 @@ async function main(): Promise<void> {
     const list = await call("smol_list");
     check("list includes our machines", Array.isArray(list.json) && list.json.some((m: any) => m.machine === src), list.body.slice(0, 200));
 
+    const virtio = await call("smol_create", { name: `${src}-virtio`, networkBackend: "virtio-net", memoryMb: 512 });
+    check("create accepts networkBackend", !virtio.result.isError, virtio.body.slice(0, 300));
+    created.push(`${src}-virtio`);
+    const eth0 = await call("smol_exec", { machine: `${src}-virtio`, command: "test -d /sys/class/net/eth0" });
+    check("virtio-net gives the guest an eth0", eth0.json?.exitCode === 0, eth0.body);
+
     await call("smol_create", { name: `${src}-eph`, persistent: false, memoryMb: 512 });
     await call("smol_branch", { source: `${src}-eph`, name: `${src}-eph-b` });
   } finally {

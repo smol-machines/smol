@@ -35,7 +35,7 @@ no local virtualization is needed.
 
 | Tool | What it does |
 |---|---|
-| `smol_create` | Boot a machine from an image; optionally copy a host directory in as `/workspace`. Network on by default, `allowHosts` to restrict egress. |
+| `smol_create` | Boot a machine from an image; optionally copy a host directory in as `/workspace`. Network on by default, `allowHosts` to restrict egress, `networkBackend` to choose `tsi` or `virtio-net`. |
 | `smol_exec` | Run a shell command; returns exit code, stdout, stderr. |
 | `smol_branch` | Fork a running machine into an independent child from the exact same state, in about a tenth of a second. The child is branchable too. |
 | `smol_delete` | Delete a machine, or discard a branch. |
