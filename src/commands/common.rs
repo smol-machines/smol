@@ -162,19 +162,6 @@ pub fn resolve_cli_secrets(
     Ok(smolvm::secrets::expose_into_env(resolved))
 }
 
-/// Resolve a machine record's stored `secret_refs` (written at create time) into
-/// `(guest_var, plaintext)` env pairs at launch/exec. Scope `RecordReplay`.
-pub fn resolve_record_secrets(
-    refs: &std::collections::BTreeMap<String, smolvm::secrets::SecretRef>,
-) -> anyhow::Result<Vec<(String, String)>> {
-    if refs.is_empty() {
-        return Ok(Vec::new());
-    }
-    let resolved =
-        smolvm::secrets::resolve_refs_to_env(refs, smolvm::secrets::ResolutionScope::RecordReplay)?;
-    Ok(smolvm::secrets::expose_into_env(resolved))
-}
-
 /// Format a byte count as a human-readable size (1024-based).
 pub fn format_bytes(bytes: u64) -> String {
     const KB: u64 = 1024;

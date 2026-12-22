@@ -1,4 +1,4 @@
-//! A persisted machine user applies to every local execution mode.
+//! A persisted machine user and environment apply to every local execution mode.
 #![cfg(unix)]
 
 use std::process::{Command, Output};
@@ -85,4 +85,53 @@ fn configured_user_survives_all_exec_modes_and_temporary_overrides() {
             .trim(),
         "1001"
     );
+}
+
+#[test]
+#[ignore = "boots isolated image and bare machines; requires a hypervisor, guest rootfs and registry access"]
+fn stored_env_applies_to_every_exec_mode_under_a_per_exec_flag() {
+    let fixture = Fixture(
+        tempfile::Builder::new()
+            .prefix("se-")
+            .tempdir_in("/tmp")
+            .unwrap(),
+    );
+    // No configured user: the plain create-then-exec workflow.
+    for image in [Some("alpine:3.21"), None] {
+        let mut create = vec![
+            "machine",
+            "create",
+            "--local",
+            "--name",
+            NAME,
+            "--env",
+            "STORED=from-record",
+            "--cpus",
+            "1",
+            "--mem",
+            "512",
+            "--net",
+        ];
+        create.extend(image.map(|image| ["--image", image]).into_iter().flatten());
+        fixture.ok(&create);
+        fixture.ok(&["machine", "start", "--local", "--name", NAME]);
+        for mode in [None, Some("--stream"), Some("--interactive")] {
+            for (flag, expected) in [
+                (None, "from-record"),
+                (Some("STORED=from-flag"), "from-flag"),
+            ] {
+                let mut args = vec!["machine", "exec", "--local", "--name", NAME];
+                args.extend(mode);
+                args.extend(flag.map(|flag| ["-e", flag]).into_iter().flatten());
+                args.extend(["--", "printenv", "STORED"]);
+                assert_eq!(
+                    fixture.ok(&args).trim(),
+                    expected,
+                    "image={image:?}, mode={mode:?}, flag={flag:?}"
+                );
+            }
+        }
+        fixture.ok(&["machine", "stop", "--local", "--name", NAME]);
+        fixture.ok(&["machine", "rm", "--local", "--name", NAME, "--yes"]);
+    }
 }
