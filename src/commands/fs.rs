@@ -103,6 +103,12 @@ enum Action {
     },
     /// Publish and detach
     Unmount { directory: PathBuf },
+    /// Download files into the local cache so they open at local speed, also offline
+    Prefetch {
+        directory: PathBuf,
+        /// Files or folders inside the mount to download (default: all of it)
+        paths: Vec<PathBuf>,
+    },
 }
 impl FsCmd {
     pub fn run(self) -> Result<()> {
@@ -235,10 +241,94 @@ impl FsCmd {
             Action::Unmount { directory } => {
                 println!("{}", filesystem::control("unmount", &directory)?)
             }
+            Action::Prefetch { directory, paths } => prefetch(&directory, &paths)?,
         }
         Ok(())
     }
 }
+/// Read every selected file through the mount, which fills its cache. Refuse
+/// a selection larger than the cache: the first files would be evicted again.
+fn prefetch(directory: &Path, paths: &[PathBuf]) -> Result<()> {
+    let status = filesystem::control("status", directory)?;
+    let cache = status
+        .split_whitespace()
+        .find_map(|field| field.strip_prefix("cache_bytes="))
+        .and_then(|v| v.parse::<u64>().ok())
+        .context("This directory is not a mounted filesystem")?;
+    let root = directory.canonicalize()?;
+    let selected: Vec<PathBuf> = if paths.is_empty() {
+        vec![root.clone()]
+    } else {
+        paths
+            .iter()
+            .map(|p| {
+                let path = root.join(p).canonicalize()?;
+                if !path.starts_with(&root) {
+                    bail!("{} is outside the mount", p.display());
+                }
+                Ok(path)
+            })
+            .collect::<Result<_>>()?
+    };
+    let files = files_under(&selected)?;
+    let total: u64 = files.iter().map(|(_, size)| size).sum();
+    if total > cache {
+        bail!(
+            "These files total {} but the cache holds {}. Prefetch a smaller folder, or remount with a larger --cache-size.",
+            super::common::format_bytes(total),
+            super::common::format_bytes(cache)
+        );
+    }
+    let started = std::time::Instant::now();
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let failed = std::sync::Mutex::new(Vec::new());
+    std::thread::scope(|scope| {
+        for _ in 0..8 {
+            scope.spawn(|| loop {
+                let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let Some((path, _)) = files.get(i) else { break };
+                let read = std::fs::File::open(path)
+                    .and_then(|mut f| std::io::copy(&mut f, &mut std::io::sink()));
+                if read.is_err() {
+                    failed.lock().unwrap().push(path.clone());
+                }
+            });
+        }
+    });
+    let failed = failed.into_inner().unwrap();
+    println!(
+        "Prefetched {} files ({}) in {:.0}s. They open from this computer, also offline, until the cache needs their space.",
+        files.len() - failed.len(),
+        super::common::format_bytes(total),
+        started.elapsed().as_secs_f64()
+    );
+    if let Some(first) = failed.first() {
+        bail!(
+            "{} files could not be read, for example {}. Check your connection and run prefetch again.",
+            failed.len(),
+            first.display()
+        );
+    }
+    Ok(())
+}
+
+/// Regular files under each path with their sizes. Symlinks are not followed.
+fn files_under(paths: &[PathBuf]) -> Result<Vec<(PathBuf, u64)>> {
+    let mut files = Vec::new();
+    let mut pending = paths.to_vec();
+    while let Some(path) = pending.pop() {
+        let meta = std::fs::symlink_metadata(&path)?;
+        if meta.is_dir() {
+            for entry in std::fs::read_dir(&path)? {
+                pending.push(entry?.path());
+            }
+        } else if meta.is_file() {
+            files.push((path, meta.len()));
+        }
+    }
+    Ok(files)
+}
+
 fn client(tenant: Option<&str>) -> Result<smol_cloud::blocking::Client> {
     let api = super::cloud::cloud_api()?;
     match tenant {
@@ -328,6 +418,8 @@ mod tests {
             &["take", "my work"],
             &["flush", "my work"],
             &["unmount", "my work"],
+            &["prefetch", "my work"],
+            &["prefetch", "my work", "src", "docs/guide"],
         ] {
             for command in ["fs", "filesystem"] {
                 let cli = crate::Cli::try_parse_from(["smol", command].iter().chain(args)).unwrap();
@@ -338,5 +430,23 @@ mod tests {
         assert!(matches!(cli.command, crate::Commands::Volume(_)));
         assert!(crate::Cli::try_parse_from(["smol", "volume", "mount", "project", "dir"]).is_err());
         assert!(crate::Cli::try_parse_from(["smol", "disk", "ls"]).is_err());
+    }
+}
+
+#[cfg(test)]
+mod prefetch_tests {
+    #[test]
+    fn walks_files_without_following_links() {
+        let dir = std::env::temp_dir().join(format!("smol-prefetch-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("a/b")).unwrap();
+        std::fs::write(dir.join("top"), b"12").unwrap();
+        std::fs::write(dir.join("a/b/deep"), b"12345").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&dir, dir.join("a/loop")).unwrap();
+        let mut files = super::files_under(&[dir.clone()]).unwrap();
+        files.sort();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(files, [(dir.join("a/b/deep"), 5), (dir.join("top"), 2)]);
     }
 }
