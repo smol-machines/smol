@@ -74,8 +74,8 @@ pub struct MachineRef {
     pub source: Option<String>,
     pub cpus: Option<u32>,
     pub memory_mib: Option<u32>,
-    /// Caller metadata set with `--label`. Empty for cloud machines, which have
-    /// no equivalent yet.
+    /// Caller metadata set with `--label`, or the labels a cloud machine was
+    /// created with.
     pub labels: std::collections::BTreeMap<String, String>,
 }
 
@@ -182,9 +182,7 @@ fn list_cloud() -> Result<Option<Vec<MachineRef>>> {
                 source: m.source.and_then(|s| s.reference),
                 cpus: m.resources.as_ref().and_then(|r| r.cpus),
                 memory_mib: m.resources.and_then(|r| r.memory_mb),
-                // The cloud API carries no labels yet; empty rather than absent
-                // so the JSON shape is identical for both locations.
-                labels: Default::default(),
+                labels: m.labels,
             })
             .collect(),
     ))
