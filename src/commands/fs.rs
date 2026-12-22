@@ -444,7 +444,7 @@ mod prefetch_tests {
         std::fs::write(dir.join("a/b/deep"), b"12345").unwrap();
         #[cfg(unix)]
         std::os::unix::fs::symlink(&dir, dir.join("a/loop")).unwrap();
-        let mut files = super::files_under(&[dir.clone()]).unwrap();
+        let mut files = super::files_under(std::slice::from_ref(&dir)).unwrap();
         files.sort();
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(files, [(dir.join("a/b/deep"), 5), (dir.join("top"), 2)]);
