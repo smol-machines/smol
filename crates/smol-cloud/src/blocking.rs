@@ -4,6 +4,7 @@
 //! already async. An async caller can use [`crate::types`] and
 //! [`crate::credentials`] with its own HTTP client.
 
+mod agents;
 mod download;
 mod placement;
 mod preflight;
@@ -2582,6 +2583,29 @@ mod tests {
             )
             .unwrap();
         assert_eq!(seen.load(std::sync::atomic::Ordering::SeqCst), 4);
+    }
+
+    #[test]
+    fn a_paged_list_is_read_to_its_last_page() {
+        let version = r#"{"items":[{"version":101,"status":"ready","current":true,"createdAt":"t"}],"nextCursor":101}"#;
+        let (url, _) = scripted_routes(
+            &[
+                "GET /v1/agent-series/web/versions?limit=100",
+                "GET /v1/agent-series/web/versions?limit=100&after=101",
+            ],
+            vec![
+                ("200 OK", "", version),
+                (
+                    "200 OK",
+                    "",
+                    r#"{"items":[{"version":1,"status":"pruned","current":false,"createdAt":"t"}]}"#,
+                ),
+            ],
+        );
+        let client = Client::new(Credentials::new(url, "test")).unwrap();
+        let versions = client.agent_versions("web").unwrap();
+        let numbers: Vec<_> = versions.iter().map(|v| v.version).collect();
+        assert_eq!(numbers, [101, 1]);
     }
 
     /// A server that answers each request with the next canned response
