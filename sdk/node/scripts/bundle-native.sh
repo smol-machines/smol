@@ -108,6 +108,9 @@ _vendor_macho_deps() {
 }
 
 if [ "$OS" = "Darwin" ]; then
+  # Only the names that are opened: the engine dlopens libkrun.dylib, and
+  # libkrun dlopens libkrunfw.5.dylib. The release passes this directory on as a
+  # workflow artifact, which turns a symlink into a second full copy.
   cp -p "$LIB_DIR/libkrun.dylib" "$DEST/"
   cp -p "$LIB_DIR/libkrunfw.5.dylib" "$DEST/"
   chmod u+w "$DEST/libkrun.dylib"
@@ -117,11 +120,6 @@ if [ "$OS" = "Darwin" ]; then
   # install_name_tool invalidated libkrun's signature — re-sign (ad-hoc) or macOS
   # dlopen SIGKILLs it. libkrunfw is untouched and keeps its original signature.
   codesign --force --sign - "$DEST/libkrun.dylib" 2>/dev/null || true
-  # Versioned soname symlinks — REQUIRED. libkrun is resolved as `libkrun.1.dylib`;
-  # without it the VM exits 0 instantly ("boot subprocess exited during startup").
-  ( cd "$DEST" \
-      && ln -sf libkrunfw.5.dylib libkrunfw.dylib \
-      && ln -sf libkrun.dylib libkrun.1.dylib )
 
   # The helper needs (re)signing with the hypervisor entitlement, so the user's
   # `node` needs none.
