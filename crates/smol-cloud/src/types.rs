@@ -966,6 +966,113 @@ pub struct AgentVersion {
     pub created_at: String,
 }
 
+/// A managed agent session.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Agent {
+    /// Session name, unique in the account.
+    pub name: String,
+    /// The series it started from, none for a session created without one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub series: Option<String>,
+    /// The version of the series it runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<u64>,
+    /// The harness it runs.
+    pub harness: String,
+    /// `starting`, `ready`, `turning`, `failed` and so on.
+    pub status: String,
+    /// Stable code for why it is in that status.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// The cause and the way forward, in a sentence.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    /// The calls it takes now.
+    #[serde(default)]
+    pub next: Vec<AgentNext>,
+    /// Its machine as it is now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<AgentMachine>,
+    /// The turn in progress.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub running_turn: Option<u64>,
+    /// Its turns, oldest first; empty in a list of sessions.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub turns: Vec<AgentTurn>,
+    /// When a session on a replaced version is retired.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retires_after: Option<String>,
+    /// On a failed session kept by automatic recovery: the session that replaced it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recovered_as: Option<String>,
+    /// Automatic recovery is queued or running: read the session again rather than act.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub recovery_pending: bool,
+    /// On a detached session: the plain machine it left.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detached_machine_id: Option<String>,
+    /// Creation time, RFC 3339.
+    pub created_at: String,
+}
+
+impl Agent {
+    /// The call named `action`, when the session takes it now.
+    pub fn offers(&self, action: &str) -> Option<&AgentNext> {
+        self.next.iter().find(|next| next.action == action)
+    }
+}
+
+/// One call a session takes in its present state.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct AgentNext {
+    /// `turn`, `cancel`, `recover`, `detach`, `delete` and so on.
+    pub action: String,
+    /// HTTP method.
+    pub method: String,
+    /// Path under the API's base URL.
+    pub path: String,
+    /// For `recover`: the turn to branch from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn: Option<u64>,
+}
+
+/// A session's machine.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct AgentMachine {
+    /// Machine id.
+    pub id: String,
+    /// The machine's own state, or `deleted`.
+    pub state: String,
+}
+
+/// One prompt and its result.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentTurn {
+    /// Its number, counting from 0.
+    pub index: u64,
+    /// What was asked.
+    pub prompt: String,
+    /// `running`, `done`, `failed`, `cancelled`, `interrupted` and so on.
+    pub status: String,
+    /// The agent's final answer, or why the turn failed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result: Option<String>,
+    /// Whether the harness reported an error.
+    pub is_error: bool,
+    /// What it cost at the model provider, when the harness says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cost_usd: Option<f64>,
+    /// Whether a branch can start from it.
+    pub checkpointed: bool,
+    /// Start time, RFC 3339.
+    pub started_at: String,
+    /// End time, RFC 3339.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finished_at: Option<String>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

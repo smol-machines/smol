@@ -2309,32 +2309,78 @@ pub fn encode_path(path: &str) -> String {
         .join("/")
 }
 
+/// One server-sent event, as the wire carries it.
+#[derive(Default)]
+struct SseFrame {
+    kind: String,
+    id: String,
+    data: String,
+}
+
 /// Server-sent events, parsed off a reader.
 ///
 /// Each event is an `event:` line naming the kind and one or more `data:` lines
 /// carrying the payload, ended by a blank line.
-struct SseEvents<R: Read> {
+struct SseFrames<R: Read> {
     reader: BufReader<R>,
-    kind: String,
-    data: Vec<String>,
     finished: bool,
 }
 
-impl<R: Read> SseEvents<R> {
+impl<R: Read> SseFrames<R> {
     fn new(reader: R) -> Self {
         Self {
             reader: BufReader::new(reader),
-            kind: String::new(),
-            data: Vec::new(),
             finished: false,
         }
     }
+}
 
-    fn take_event(&mut self) -> Option<StreamEvent> {
-        let event = sse_event(&self.kind, &self.data.join("\n"));
-        self.kind.clear();
-        self.data.clear();
-        event
+impl<R: Read> Iterator for SseFrames<R> {
+    type Item = std::io::Result<SseFrame>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.finished {
+            return None;
+        }
+        let mut frame = SseFrame::default();
+        let mut data = Vec::new();
+        let mut line = String::new();
+        loop {
+            line.clear();
+            match self.reader.read_line(&mut line) {
+                // A stream that ended mid-event still owes that event.
+                Ok(0) => {
+                    self.finished = true;
+                    break;
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    self.finished = true;
+                    return Some(Err(error));
+                }
+            }
+            let trimmed = line.trim_end_matches(['\r', '\n']);
+            if trimmed.is_empty() {
+                break;
+            } else if let Some(rest) = trimmed.strip_prefix("event:") {
+                frame.kind = rest.trim().to_string();
+            } else if let Some(rest) = trimmed.strip_prefix("id:") {
+                frame.id = rest.trim().to_string();
+            } else if let Some(rest) = trimmed.strip_prefix("data:") {
+                data.push(rest.strip_prefix(' ').unwrap_or(rest).to_string());
+            }
+        }
+        frame.data = data.join("\n");
+        Some(Ok(frame))
+    }
+}
+
+/// A streamed exec's events, off its server-sent events.
+struct SseEvents<R: Read>(SseFrames<R>);
+
+impl<R: Read> SseEvents<R> {
+    fn new(reader: R) -> Self {
+        Self(SseFrames::new(reader))
     }
 }
 
@@ -2342,36 +2388,10 @@ impl<R: Read> Iterator for SseEvents<R> {
     type Item = StreamEvent;
 
     fn next(&mut self) -> Option<Self::Item> {
-        if self.finished {
-            return None;
-        }
-        let mut line = String::new();
-        loop {
-            line.clear();
-            match self.reader.read_line(&mut line) {
-                Ok(0) => {
-                    self.finished = true;
-                    // A stream that ended mid-event still owes that event.
-                    return self.take_event();
-                }
-                Ok(_) => {}
-                Err(error) => {
-                    self.finished = true;
-                    return Some(StreamEvent::Error(error.to_string()));
-                }
-            }
-            let trimmed = line.trim_end_matches(['\r', '\n']);
-            if trimmed.is_empty() {
-                if let Some(event) = self.take_event() {
-                    return Some(event);
-                }
-            } else if let Some(rest) = trimmed.strip_prefix("event:") {
-                self.kind = rest.trim().to_string();
-            } else if let Some(rest) = trimmed.strip_prefix("data:") {
-                self.data
-                    .push(rest.strip_prefix(' ').unwrap_or(rest).to_string());
-            }
-        }
+        self.0.find_map(|frame| match frame {
+            Ok(frame) => sse_event(&frame.kind, &frame.data),
+            Err(error) => Some(StreamEvent::Error(error.to_string())),
+        })
     }
 }
 
@@ -2583,6 +2603,39 @@ mod tests {
             )
             .unwrap();
         assert_eq!(seen.load(std::sync::atomic::Ordering::SeqCst), 4);
+    }
+
+    #[test]
+    fn a_followed_turn_resumes_after_the_last_event_and_repeats_none() {
+        let (url, seen) = scripted_routes(
+            &[
+                "GET /v1/agents/fixer/turns/3/events",
+                "GET /v1/agents/fixer/turns/3/events?after=1",
+                "GET /v1/agents/fixer/turns/3/events?after=1",
+            ],
+            vec![
+                // Cut short inside event 2, as a control restarting does.
+                (
+                    "200 OK",
+                    "",
+                    "event: event\nid: 0\ndata: {\"n\":0}\n\nevent: event\nid: 1\ndata: {\"n\":1}\n\nevent: event\nid: 2\ndata: {\"n\"",
+                ),
+                ("200 OK", "", "event: error\ndata: event replay failed\n\n"),
+                (
+                    "200 OK",
+                    "",
+                    "event: event\nid: 2\ndata: {\"n\":2}\n\nevent: done\ndata: {\"index\":3,\"prompt\":\"go\",\"status\":\"failed\",\"isError\":true,\"checkpointed\":false,\"startedAt\":\"t\"}\n\n",
+                ),
+            ],
+        );
+        let client = Client::new(Credentials::new(url, "test")).unwrap();
+        let mut events = Vec::new();
+        let turn = client
+            .follow_agent_turn("fixer", 3, &mut |event| events.push(event["n"].clone()))
+            .unwrap();
+        assert_eq!(events, [0, 1, 2]);
+        assert_eq!((turn.index, turn.status.as_str()), (3, "failed"));
+        assert_eq!(seen.load(std::sync::atomic::Ordering::SeqCst), 3);
     }
 
     #[test]
