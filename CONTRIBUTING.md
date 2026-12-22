@@ -22,7 +22,7 @@ Practically, that means **most contributions don't need a native build**:
   tests run with no engine.
 - **Docs, examples, tests, the cloud transport, error handling, types.**
 
-The `SDK CI` workflow runs exactly these engine-free checks on every PR (incl.
+CI runs these engine-free checks on every PR that touches the package (incl.
 forks), so you get real signal without engine access. Changes that require a
 native rebuild (the `sdk/*/src/*.rs` cores or `src/` CLI) are validated by
 maintainers.

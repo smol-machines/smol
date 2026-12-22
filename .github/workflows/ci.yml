@@ -5,6 +5,14 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+    # The CLI links sdk/rust and crates/smol-cloud, and none of these.
+    paths-ignore:
+      - "**.md"
+      - "sdk/go/**"
+      - "sdk/mcp/**"
+      - "sdk/node/**"
+      - "sdk/python/**"
+      - "sdk/shared/**"
 
 env:
   CARGO_TERM_COLOR: always
@@ -16,12 +24,10 @@ env:
 # required, and fork PRs build the same as same-repo PRs.
 
 jobs:
+  # Linux runs the same tests in repo-checks.yml.
   runtime-assets:
-    name: Runtime assets (${{ matrix.os }})
-    strategy:
-      matrix:
-        os: [ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+    name: Runtime assets (macos-latest)
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
       - run: python3 -m unittest discover -s scripts -p 'test_disk_templates.py'
@@ -121,15 +127,3 @@ jobs:
       - uses: taiki-e/install-action@cargo-audit
       # Audit this crate's own lockfile. (--no-fetch keeps it offline-stable.)
       - run: cargo audit
-
-  versions:
-    name: Version consistency
-    runs-on: ubuntu-latest
-    # Pure manifest check — no engine or secrets, so it runs on every push/PR
-    # (including forks) and gives external contributors signal too.
-    steps:
-      - uses: actions/checkout@v4
-      - name: Assert CLI + SDK manifests share one version
-        run: bash scripts/check-versions.sh
-      - name: Assert every published SDK ships the LICENSE
-        run: bash scripts/check-sdk-licenses.sh

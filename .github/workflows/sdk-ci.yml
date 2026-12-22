@@ -1,26 +1,32 @@
 name: SDK CI
 
-# Per-PR gates for the smol SDKs:
-#   * Bun:    native Linux lifecycle using KVM and bundled libkrun.
+# Per-PR gates for the SDKs that share one engine build:
+#   * Bun:    native Linux lifecycle using KVM and bundled libkrun, plus the
+#             Rust SDK's exec control on the same engine.
 #   * Node:   TypeScript type-check (the native .node addon is loaded lazily /
 #             via a dynamic require, so `tsc --noEmit` needs no built binary).
 #   * Python: the pure-stdlib unit + cloud-mock test scripts (the native
-#             extension is imported lazily, only when a local Machine is created).
-#   * Go:     gofmt, vet for every OS, and the unit + cloud-mock tests (the
-#             native core is loaded lazily, only when a local Machine is created).
-#   * Rust:   fmt, clippy and unit tests for the standalone SDK on Linux,
-#             macOS and Windows; live VM tests remain
-#             opt-in, and cloud-client.yml separately checks the shared client.
+#             extension is imported lazily, only when a local Machine is created)
+#             and the framework adapters against the real frameworks.
+# MCP, Go and Rust have their own workflows, so a change runs only what it can break.
 
 on:
   push:
     branches: [main]
     paths:
-      - "sdk/**"
+      - "sdk/node/**"
+      - "sdk/python/**"
+      - "sdk/rust/**"
+      - "sdk/shared/**"
+      - "!sdk/**/*.md"
       - ".github/workflows/sdk-ci.yml"
   pull_request:
     paths:
-      - "sdk/**"
+      - "sdk/node/**"
+      - "sdk/python/**"
+      - "sdk/rust/**"
+      - "sdk/shared/**"
+      - "!sdk/**/*.md"
       - ".github/workflows/sdk-ci.yml"
   workflow_dispatch:
 
@@ -48,73 +54,6 @@ jobs:
       - run: npm ci
       - name: Type-check (no native addon required)
         run: npx tsc -p tsconfig.json --noEmit
-
-  mcp-check:
-    name: MCP · build
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: sdk/mcp
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "20"
-          cache: npm
-          cache-dependency-path: sdk/mcp/package-lock.json
-      - run: npm ci
-      # tsc both type-checks and emits dist/, the same build release.yml publishes.
-      - run: npm run build
-      - run: npm pack --dry-run
-      - run: npm run test:extract
-
-  go-check:
-    name: Go · fmt, vet, tests
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: sdk/go
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: sdk/go/go.mod
-          cache-dependency-path: sdk/go/go.sum
-      - name: gofmt
-        run: test -z "$(gofmt -l . | tee /dev/stderr)"
-      - name: vet (linux, darwin, windows)
-        run: |
-          go vet ./...
-          GOOS=darwin GOARCH=arm64 go vet ./...
-          GOOS=windows go vet ./...
-      - name: Build without cgo
-        run: CGO_ENABLED=0 go build ./...
-      # The e2e tests skip without SMOL_E2E=1; the cloud tests use a loopback mock.
-      - name: Unit + cloud-mock tests
-        run: go test ./...
-
-  rust-check:
-    name: Rust (${{ matrix.os }}) · fmt, clippy, tests
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
-    defaults:
-      run:
-        working-directory: sdk/rust
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
-      - name: Format
-        run: cargo fmt --check
-      - name: Clippy
-        run: cargo clippy --locked --all-targets -- -D warnings
-      - name: Unit tests
-        run: cargo test --locked
 
   bun-local-e2e:
     name: Bun · local microVM
@@ -240,7 +179,7 @@ jobs:
         run: cargo run --example e2e_exec_control
 
   python-check:
-    name: Python · unit + cloud-mock
+    name: Python · unit, cloud-mock, adapters
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -278,69 +217,44 @@ jobs:
         run: python tests/test_async_mock.py
       - name: verifiers runtime adapter (pure mapping; skips runtime checks without verifiers)
         run: python tests/test_verifiers_adapter.py
-
-  verifiers-adapter:
-    name: Python · verifiers runtime contract
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: sdk/python
-    steps:
-      - uses: actions/checkout@v4
+      # Each adapter runs against its real framework, in its own environment
+      # because their dependencies are not tested together. One failing does not
+      # hide the others.
       - uses: actions/setup-python@v5
+        if: ${{ !cancelled() }}
         with:
           python-version: "3.12"
-      - name: Install verifiers
-        run: python -m pip install 'verifiers>=0.2,<0.4.1'
-      - name: Run verifiers runtime tests
-        run: python tests/test_verifiers_adapter.py
-
-  harbor-adapter:
-    name: Python · Harbor provider contract
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: sdk/python
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - name: Install Harbor contract test dependencies
-        run: python -m pip install 'harbor>=0.22,<0.29' pytest pytest-asyncio
-      - name: Run Harbor provider tests
-        env:
-          PYTHONPATH: python
-        run: python -m pytest -q tests/test_harbor_adapter.py
-
-  ray-sandbox-adapter:
-    name: Python · Ray Sandboxes backend contract (${{ matrix.ray }})
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        # Released Ray, and Ray master: the sandbox API moves between releases,
-        # so a break shows up here before the release that carries it.
-        ray: [released, nightly]
-    # A nightly that is broken upstream must not block unrelated changes.
-    continue-on-error: ${{ matrix.ray == 'nightly' }}
-    defaults:
-      run:
-        working-directory: sdk/python
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - name: Install Ray Sandboxes contract test dependencies
+      - name: Adapter contract · verifiers
+        if: ${{ !cancelled() }}
         run: |
-          if [ "${{ matrix.ray }}" = nightly ]; then
-            python -m pip install pytest "https://s3-us-west-2.amazonaws.com/ray-wheels/latest/ray-3.0.0.dev0-cp312-cp312-manylinux2014_x86_64.whl"
-          else
-            python -m pip install 'ray>=2.58' pytest
-          fi
-          python -c "import ray; print('ray', ray.__version__)"
-      - name: Run Ray Sandboxes backend tests
+          python -m venv "$RUNNER_TEMP/verifiers"
+          "$RUNNER_TEMP/verifiers/bin/pip" install 'verifiers>=0.2,<0.4.1'
+          "$RUNNER_TEMP/verifiers/bin/python" tests/test_verifiers_adapter.py
+      - name: Adapter contract · Harbor
+        if: ${{ !cancelled() }}
         env:
           PYTHONPATH: python
-        run: python -m pytest -q tests/test_ray_sandbox_adapter.py
+        run: |
+          python -m venv "$RUNNER_TEMP/harbor"
+          "$RUNNER_TEMP/harbor/bin/pip" install 'harbor>=0.22,<0.29' pytest pytest-asyncio
+          "$RUNNER_TEMP/harbor/bin/python" -m pytest -q tests/test_harbor_adapter.py
+      - name: Adapter contract · Ray Sandboxes
+        if: ${{ !cancelled() }}
+        env:
+          PYTHONPATH: python
+        run: |
+          python -m venv "$RUNNER_TEMP/ray"
+          "$RUNNER_TEMP/ray/bin/pip" install 'ray>=2.58' pytest
+          "$RUNNER_TEMP/ray/bin/python" -c "import ray; print('ray', ray.__version__)"
+          "$RUNNER_TEMP/ray/bin/python" -m pytest -q tests/test_ray_sandbox_adapter.py
+      # The sandbox API moves between releases, so Ray master shows a break before
+      # the release that carries it. It cannot block a change, so PRs skip it.
+      - name: Adapter contract · Ray Sandboxes (nightly)
+        if: ${{ !cancelled() && github.event_name != 'pull_request' }}
+        continue-on-error: true
+        env:
+          PYTHONPATH: python
+        run: |
+          python -m venv "$RUNNER_TEMP/ray-nightly"
+          "$RUNNER_TEMP/ray-nightly/bin/pip" install pytest "https://s3-us-west-2.amazonaws.com/ray-wheels/latest/ray-3.0.0.dev0-cp312-cp312-manylinux2014_x86_64.whl"
+          "$RUNNER_TEMP/ray-nightly/bin/python" -m pytest -q tests/test_ray_sandbox_adapter.py

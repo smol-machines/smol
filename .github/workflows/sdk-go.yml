@@ -1,0 +1,50 @@
+name: SDK Go
+
+# gofmt, vet for every OS, and the unit + cloud-mock tests (the native core is
+# loaded lazily, only when a local Machine is created).
+on:
+  push:
+    branches: [main]
+    paths:
+      - "sdk/go/**"
+      - "!sdk/**/*.md"
+      - ".github/workflows/sdk-go.yml"
+  pull_request:
+    paths:
+      - "sdk/go/**"
+      - "!sdk/**/*.md"
+      - ".github/workflows/sdk-go.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sdk-go-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  go-check:
+    name: Go · fmt, vet, tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: sdk/go
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: sdk/go/go.mod
+          cache-dependency-path: sdk/go/go.sum
+      - name: gofmt
+        run: test -z "$(gofmt -l . | tee /dev/stderr)"
+      - name: vet (linux, darwin, windows)
+        run: |
+          go vet ./...
+          GOOS=darwin GOARCH=arm64 go vet ./...
+          GOOS=windows go vet ./...
+      - name: Build without cgo
+        run: CGO_ENABLED=0 go build ./...
+      # The e2e tests skip without SMOL_E2E=1; the cloud tests use a loopback mock.
+      - name: Unit + cloud-mock tests
+        run: go test ./...

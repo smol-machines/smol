@@ -1,0 +1,28 @@
+name: Repo checks
+
+# Script checks that need no engine, toolchain or secrets and take seconds, so
+# they run on every push and PR, including forks.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  repo-checks:
+    name: Repo checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Assert CLI + SDK manifests share one version
+        run: bash scripts/check-versions.sh
+      - name: Assert every published SDK ships the LICENSE
+        if: ${{ !cancelled() }}
+        run: bash scripts/check-sdk-licenses.sh
+      - name: Disk template packaging
+        if: ${{ !cancelled() }}
+        run: python3 -m unittest discover -s scripts -p 'test_disk_templates.py'
