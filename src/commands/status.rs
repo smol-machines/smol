@@ -125,6 +125,9 @@ impl StatusCmd {
                             id,
                             machine.state
                         );
+                        if let Some(reason) = &machine.error {
+                            println!("  Error:   {}", reason);
+                        }
                         println!("  Source:  {}", source);
                         println!("  CPUs:    {}", cpus);
                         println!("  Memory:  {} MiB", mem);

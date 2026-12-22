@@ -93,6 +93,9 @@ pub struct Machine {
     /// Lifecycle state. `started` means the VM process launched — it does *not*
     /// mean the guest agent or workload is up. See [`Machine::ready`].
     pub state: String,
+    /// Why the machine failed, when `state` is `error`.
+    #[serde(default)]
+    pub error: Option<String>,
     /// True once the guest agent answers and any published port accepts. This,
     /// not `state`, is what "ready for work" means.
     #[serde(default)]
