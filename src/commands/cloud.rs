@@ -876,11 +876,8 @@ impl CloudCmd {
                 } else {
                     a.command
                 };
-                // Resolve --secret-env/--secret-file HERE and pass them as this
-                // run's env. The cloud transports do not carry secret refs (only
-                // the local path resolves them downstream), so forwarding the
-                // refs alone would drop them silently — an unattended agent
-                // would start with no key and only fail once it called out.
+                // Resolve --secret-env/--secret-file before the lines below, so a
+                // missing one fails before anything says the run was detached.
                 let mut env = a.env;
                 env.extend(
                     crate::commands::common::resolve_cli_secrets(&a.secret_env, &a.secret_file)?
@@ -903,8 +900,8 @@ impl CloudCmd {
                     env,
                     workdir: a.workdir,
                     user: a.user,
-                    secret_env: a.secret_env,
-                    secret_file: a.secret_file,
+                    secret_env: vec![],
+                    secret_file: vec![],
                     timeout: a.timeout,
                     cloud: true,
                     local: false,

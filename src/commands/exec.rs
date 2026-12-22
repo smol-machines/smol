@@ -141,6 +141,11 @@ impl ExecCmd {
 
         match location {
             Location::Cloud => {
+                // The cloud exec request carries env, not secret refs: resolve
+                // them here so no transport drops them.
+                let secrets = common::resolve_cli_secrets(&self.secret_env, &self.secret_file)?;
+                self.env
+                    .extend(secrets.into_iter().map(|(k, v)| format!("{k}={v}")));
                 // An interactive/TTY session needs the PTY WebSocket; `--stream`
                 // uses the SSE exec endpoint (real-time, no output cap); a plain
                 // command uses the buffered HTTP exec.
