@@ -16,6 +16,7 @@ on:
       - 'sdk/shared/**'
       - 'sdk/go/**'
       - 'sdk/rust/**'
+      - '!sdk/**/*.md'
 
 permissions:
   contents: read
