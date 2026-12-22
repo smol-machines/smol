@@ -2235,7 +2235,12 @@ def _cloud_error(status: int, raw: str, headers: Any, what: str) -> SmolError:
             problem = parsed
     except ValueError:
         pass
-    text = raw
+    # The sentence a person should read, as the CLI and Node show it: the
+    # problem's `detail` (older builds: `error`, `message`, `title`), else the text.
+    text = next(
+        (problem[k].strip() for k in ("detail", "error", "message", "title") if isinstance(problem.get(k), str)),
+        raw.strip(),
+    )
     problem_code = problem.get("code") if isinstance(problem.get("code"), str) else None
     if problem_code == "machine_interrupted":
         code = "MACHINE_INTERRUPTED"

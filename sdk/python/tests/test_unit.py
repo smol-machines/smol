@@ -227,6 +227,18 @@ def test_wrap_passes_through_smolerror():
     assert wrap_native_error(orig) is orig
 
 
+def test_a_cloud_error_reads_as_its_sentence():
+    problem = '{"type":"about:blank","title":"Not Found","status":404,"detail":"machine not found","code":"not_found"}'
+    for raw, sentence in [
+        (problem, "machine not found"),
+        ('{"error":"API key has expired","code":"expired_key"}', "API key has expired"),
+        ("  bad gateway\n", "bad gateway"),
+    ]:
+        e = transport_module._cloud_error(404, raw, {"x-request-id": "r1"}, "cloud GET /v1/machines/x")
+        assert str(e) == f"cloud GET /v1/machines/x → 404: {sentence} [request id: r1]", str(e)
+    assert transport_module._cloud_error(404, problem, None, "w").problem_code == "not_found"
+
+
 def test_encode_path_keeps_separators():
     assert _encode_path("/tmp/a/b.txt") == "/tmp/a/b.txt"
 
