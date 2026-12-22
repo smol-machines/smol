@@ -379,7 +379,7 @@ impl DeployCmd {
             } else {
                 String::new()
             };
-            anyhow::bail!("deploy failed: {}{}", text.trim(), hint);
+            anyhow::bail!("deploy failed: {}{hint}", smol_cloud::body_sentence(&text));
         }
 
         let started: cloud::CloudMachine = start_resp.json().await?;
