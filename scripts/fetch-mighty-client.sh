@@ -9,8 +9,6 @@ PLATFORM="${1:?usage: fetch-mighty-client.sh PLATFORM DEST}"
 DEST="${2:?usage: fetch-mighty-client.sh PLATFORM DEST}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 VERSION="$(tr -d '[:space:]' < "$ROOT/mighty-version")"
-# Keep Windows on its last verified bundle until a matching ZIP ships.
-if [[ "$PLATFORM" == windows-x86_64 ]]; then VERSION=1.5.7; fi
 [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "error: mighty-version is not X.Y.Z: '$VERSION'" >&2; exit 1; }
 case "$PLATFORM" in
   windows-*) EXT=zip; EXE=.exe ;;
