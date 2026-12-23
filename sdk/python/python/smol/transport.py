@@ -1455,19 +1455,7 @@ class CloudTransport:
             headers=headers,
             method="POST",
         )
-        try:
-            resp = urllib.request.urlopen(req, timeout=CLOUD_TIMEOUT_S)
-        except urllib.error.HTTPError as e:
-            raw = ""
-            try:
-                raw = e.read().decode(errors="replace")
-            except Exception:  # noqa: BLE001
-                pass
-            raise _cloud_error(e.code, raw, e.headers, "cloud POST exec/stream") from e
-        except urllib.error.URLError as e:
-            raise SmolError("CONNECTION", f"cloud exec/stream failed: {getattr(e, 'reason', e)}") from e
-        except TimeoutError as e:
-            raise SmolError("TIMEOUT", f"cloud exec/stream timed out after {CLOUD_TIMEOUT_S}s") from e
+        resp = _cloud_open(req, CLOUD_TIMEOUT_S, "cloud POST exec/stream")
 
         # The timeout above bounds the connect and the wait for headers. The body
         # lasts as long as the command, which may run — and stay quiet — far
@@ -2175,6 +2163,25 @@ def _response_socket(resp: Any) -> Optional[socket.socket]:
     return sock if isinstance(sock, socket.socket) else None
 
 
+def _cloud_open(req: urllib.request.Request, timeout: float, what: str) -> Any:
+    """The response to ``req`` with its body still to read, for a stream."""
+    try:
+        return urllib.request.urlopen(req, timeout=timeout)
+    except urllib.error.HTTPError as e:
+        raw = ""
+        try:
+            raw = e.read().decode(errors="replace")
+        except Exception:  # noqa: BLE001
+            pass
+        raise _cloud_error(e.code, raw, e.headers, what) from e
+    except urllib.error.URLError as e:
+        raise SmolError("CONNECTION", f"{what} failed: {getattr(e, 'reason', e)}") from e
+    except TimeoutError as e:
+        raise SmolError("TIMEOUT", f"{what} timed out after {timeout}s") from e
+    except (http.client.HTTPException, ConnectionError) as e:
+        raise SmolError("CONNECTION", f"{what} was cut off: {e}") from e
+
+
 def _read_lines(resp: Any) -> Iterator[bytes]:
     """Lines of a streaming response, with a dropped connection reported as a
     typed error rather than a bare socket exception."""
@@ -2183,7 +2190,7 @@ def _read_lines(resp: Any) -> Iterator[bytes]:
             line = resp.readline()
         except (OSError, ValueError) as e:
             # ValueError: read from a response closed under the reader.
-            raise SmolError("CONNECTION", f"cloud exec/stream connection lost: {e}") from e
+            raise SmolError("CONNECTION", f"cloud stream connection lost: {e}") from e
         if not line:
             return
         yield line
@@ -2501,7 +2508,7 @@ def _cloud_fetch_once(
     headers: Optional[dict[str, str]] = None,
     once: bool = False,
 ) -> Any:
-    headers = {"authorization": f"Bearer {api_key}"}
+    headers = {**(headers or {}), "authorization": f"Bearer {api_key}"}
     data: Optional[bytes] = None
     if json_body is not None:
         headers["content-type"] = "application/json"

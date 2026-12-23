@@ -1,5 +1,5 @@
-"""Managed agents against a mock control plane that refuses while a
-session is busy.
+"""Managed agents against a mock control plane that cuts streams off, refuses
+while a session is busy, and retires sessions.
 
     python tests/test_cloud_agents.py
 """
@@ -37,10 +37,19 @@ class Handler(BaseHTTPRequestHandler):
         body = self.rfile.read(int(self.headers.get("content-length") or 0))
         path, _, query = self.path.replace("/v1/", "").partition("?")
         route = f"{self.command} {path}"
-        calls.append((route, query, json.loads(body or b"null")))
+        calls.append((route, query, json.loads(body or b"null"), self.headers.get("idempotency-key")))
         answers = routes.get(route, [(404, {"code": "not_found"})])
         status, answer = answers.pop(0) if len(answers) > 1 else answers[0]
         self.send_response(status)
+        if isinstance(answer, str):
+            # A stream closed without its last chunk, as one cut off is.
+            self.send_header("content-type", "text/event-stream")
+            self.send_header("transfer-encoding", "chunked")
+            self.end_headers()
+            data = answer.encode()
+            self.wfile.write(b"%x\r\n%s\r\n" % (len(data), data))
+            self.close_connection = True
+            return
         data = b"" if answer is None else json.dumps(answer).encode()
         self.send_header("content-type", "application/json")
         self.send_header("content-length", str(len(data)))
@@ -66,6 +75,10 @@ def refusal(run) -> SmolError:
     except SmolError as error:
         return error
     raise AssertionError("the call was not refused")
+
+
+def frame(event: str, id: str, data) -> str:
+    return f"event: {event}\nid: {id}\ndata: {json.dumps(data)}\n\n"
 
 
 def session(status: str, **more) -> dict:
@@ -105,6 +118,94 @@ def publishing(agents: AgentClient) -> None:
         "a build that fails raises with its output",
         (error.code, error.detail),
         ("BUILD_FAILED", "setup exited 1: npm: not found"),
+    )
+
+
+def turns(agents: AgentClient) -> None:
+    def text(value: str) -> dict:
+        return {"type": "text", "text": value}
+
+    mock(
+        {
+            "POST agents/s/turns": [(503, {"code": "unavailable"}), (202, {"turn": 1})],
+            "GET agents/s/turns/1/events": [
+                (200, frame("event", "0", text("a")) + frame("event", "1", text("b")) + "event: event\nid: 2\ndata: {"),
+                (200, ": keep-alive\n\nevent: error\ndata: read failed\n\n"),
+                (200, frame("event", "2", text("c")) + "event: done\nid: 3\ndata: {"),
+                (200, frame("done", "2", turn(1, result="abc"))),
+            ],
+        }
+    )
+    items = [i.turn.result if i.turn else i.event["text"] for i in agents.stream("s", "hi")]
+    check(
+        "a turn's stream cut off three times gives every event once, then the turn",
+        items,
+        ["a", "b", "c", "abc"],
+    )
+    check(
+        "each reconnect asks only for what came after the last event",
+        [query for route, query, *_ in calls if route.startswith("GET")],
+        ["", "after=1", "after=1", "after=2"],
+    )
+    keys = [key for route, _, _, key in calls if route.startswith("POST")]
+    check(
+        "a prompt whose answer was lost is sent again as the same turn",
+        (len(keys), keys[0] is not None, len(set(keys))),
+        (2, True, 1),
+    )
+
+    pending = {"reason": "machine_error", "recoveryPending": True}
+    mock(
+        {
+            "POST agents/s/turns": [(409, {"code": "machine_error", **pending}), (202, {"turn": 4})],
+            "GET agents/s": [
+                (200, session("failed", **pending)),
+                (404, {"code": "not_found"}),
+                (200, session("starting")),
+                (404, {"code": "not_found"}),
+                (200, session("ready")),
+            ],
+            "GET agents/s/turns/4/events": [(200, frame("done", "0", turn(4)))],
+        }
+    )
+    check("a prompt sent while recovery is pending waits for it", agents.send("s", "hi").index, 4)
+
+    refused = {
+        "detail": "session 's' is not ready",
+        "reason": "version_retired",
+        "message": "its version was replaced",
+        "next": [{"action": "delete", "method": "DELETE", "path": "/v1/agents/s"}],
+    }
+    mock({"POST agents/s/turns": [(409, refused)], "GET agents/s": [(200, session("retired"))]})
+    error = refusal(lambda: agents.send("s", "hi"))
+    check(
+        "a retired session is told apart from a busy one, with the reason in words",
+        (error.code, error.reason, error.detail, [call.action for call in error.next], error.status),
+        ("RETIRED", "version_retired", "its version was replaced", ["delete"], 409),
+    )
+
+
+def following(agents: AgentClient) -> None:
+    def event(index: int, seq: int, at: str) -> str:
+        return frame("event", f"{index}:{seq}:{at}", {"turn": index, "seq": seq, "event": {"type": "text"}})
+
+    def done(index: int, at: str) -> str:
+        return frame("done", f"{index}:done:{at}", turn(index))
+
+    mock(
+        {
+            "GET agents/s/events": [
+                (200, event(1, 0, "t1:00Z") + done(1, "t1:00Z") + event(2, 0, "t2:00Z")),
+                # Turn 2 was rewound and sent again, so the server starts over.
+                (200, event(1, 0, "t1:00Z") + done(1, "t1:00Z") + event(2, 0, "t3:00Z") + done(2, "t3:00Z")),
+                (404, {"code": "not_found"}),
+            ]
+        }
+    )
+    check(
+        "following a session across a rewind repeats nothing and misses nothing",
+        [item.id for item in agents.events("s")],
+        ["1:0:t1:00Z", "1:done:t1:00Z", "2:0:t2:00Z", "2:0:t3:00Z", "2:done:t3:00Z"],
     )
 
 
@@ -202,6 +303,8 @@ def main() -> None:
     agents = AgentClient(ConnectOptions(base_url=base, api_key="smk_test123"))
     publishing(agents)
     lifecycle(agents)
+    turns(agents)
+    following(agents)
     server.shutdown()
     sys.exit(1 if failures else 0)
 

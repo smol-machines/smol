@@ -3,11 +3,15 @@ sessions started from them. Mirrors the Node SDK's ``agent.ts``. Cloud only."""
 
 from __future__ import annotations
 
+import json
 import re
 import time
 import urllib.parse
+import urllib.request
+import uuid
+from collections.abc import Generator
 from dataclasses import fields
-from typing import Any, Optional, TypeVar
+from typing import Any, NamedTuple, Optional, TypeVar
 
 from .errors import SmolError
 from .transport import (
@@ -15,7 +19,9 @@ from .transport import (
     CLOUD_START_TIMEOUT_S,
     _cloud_credentials,
     _cloud_fetch,
+    _cloud_open,
     _next_actions_from,
+    _read_lines,
     _usage_report_from,
 )
 from .types import (
@@ -25,6 +31,7 @@ from .types import (
     AgentSeries,
     AgentSession,
     AgentSessionPage,
+    AgentStreamItem,
     AgentTurn,
     AgentUsage,
     AgentVersion,
@@ -40,6 +47,8 @@ T = TypeVar("T")
 
 # How often a build or a session being set up is read again.
 _POLL_S = 1.0
+# A stream sends a comment every 15 s; one quiet for this long is dead.
+_STREAM_STALL_S = 60.0
 
 
 def _camel(name: str) -> str:
@@ -107,6 +116,12 @@ def _session_error(session: AgentSession, otherwise: str) -> SmolError:
     )
 
 
+class _Frame(NamedTuple):
+    event: str
+    id: str
+    data: str
+
+
 class _Cloud:
     """The control plane and key every call of a client uses."""
 
@@ -117,6 +132,55 @@ class _Cloud:
 
     def fetch(self, method: str, path: str, body: Any = None, **options: Any) -> Any:
         return _cloud_fetch(self._base, self._key, method, path, json_body=body, **options)
+
+    def follow(self, path: str, after: Optional[str] = None) -> Generator[_Frame, None, None]:
+        """Follow an event stream across dropped connections: each time it
+        closes it is opened again after the last ``id`` received. The caller
+        stops at its end."""
+        failing_since: Optional[float] = None
+        attempt = 0
+        while True:
+            failure = SmolError("CONNECTION", f"cloud GET {path} kept closing")
+            try:
+                for frame in self._frames(path + _query(after=after)):
+                    # The server ends a stream it could not read on with; read it again.
+                    if frame.event == "error":
+                        raise SmolError("CONNECTION", frame.data)
+                    failing_since, attempt = None, 0
+                    after = frame.id or after
+                    yield frame
+            except SmolError as error:
+                # A 409 here is a view token's session being recovered.
+                if not (error.retryable or error.status == 409 or error.code in ("CONNECTION", "TIMEOUT")):
+                    raise
+                failure = error
+            failing_since = failing_since or time.monotonic()
+            if time.monotonic() - failing_since >= _RESUMABLE_BUDGET_S:
+                raise failure
+            backoff = min(0.5 * 2**attempt, 10.0)
+            time.sleep(backoff if failure.retry_after_s is None else failure.retry_after_s)
+            attempt += 1
+
+    def _frames(self, path: str) -> Generator[_Frame, None, None]:
+        """The server-sent events of one response, until it closes. A frame cut
+        off by the close is dropped: the server sends it again next time."""
+        request = urllib.request.Request(
+            self._base + path, headers={"authorization": f"Bearer {self._key}"}
+        )
+        with _cloud_open(request, _STREAM_STALL_S, f"cloud GET {path}") as resp:
+            frame: dict[str, str] = {}
+            for raw in _read_lines(resp):
+                line = raw.decode(errors="replace").rstrip("\r\n")
+                name, _, value = line.partition(":")
+                value = value[1:] if value.startswith(" ") else value
+                if not line and raw.endswith(b"\n"):
+                    if "event" in frame:
+                        yield _Frame(frame["event"], frame.get("id", ""), frame.get("data", ""))
+                    frame = {}
+                elif name == "data" and "data" in frame:
+                    frame["data"] += f"\n{value}"
+                else:
+                    frame[name] = value
 
 
 class _AgentSeriesClient:
@@ -220,6 +284,8 @@ class AgentClient:
         agents.series.publish("support", AgentVersionSpec(harness="claude-code", instructions="Be brief."))
 
         agents.start("support", "support-u123")
+        turn = agents.send("support-u123", "Where is my order?")
+        print(turn.result)
         agents.end("support-u123")
 
     A refused call raises a :class:`SmolError`; for a session it carries the
@@ -284,6 +350,99 @@ class AgentClient:
         query = _query(after=after, limit=limit, project=project, series=series)
         page = self._cloud.fetch("GET", f"/v1/agents{query}")
         return AgentSessionPage([_session_from(raw) for raw in page["items"]], page.get("nextCursor"))
+
+    def send(
+        self,
+        name: str,
+        prompt: str,
+        env: Optional[dict[str, str]] = None,
+        timeout_seconds: Optional[int] = None,
+        idempotency_key: Optional[str] = None,
+    ) -> AgentTurn:
+        """Send a prompt and wait for the finished turn; options as ``stream``.
+        Check its ``status``: a turn that failed or was cancelled is returned,
+        not raised."""
+        for item in self.stream(name, prompt, env, timeout_seconds, idempotency_key):
+            if item.turn is not None:
+                return item.turn
+        raise SmolError("CONNECTION", "agent event stream ended before the turn did")
+
+    def stream(
+        self,
+        name: str,
+        prompt: str,
+        env: Optional[dict[str, str]] = None,
+        timeout_seconds: Optional[int] = None,
+        idempotency_key: Optional[str] = None,
+    ) -> Generator[AgentStreamItem, None, None]:
+        """Send a prompt and yield the turn's events as they happen, then the
+        finished turn. A dropped connection resumes after the last event.
+
+        ``env`` is for this turn's process. Sending the same prompt with the
+        same ``idempotency_key`` again returns the same turn, e.g. after this
+        process restarted, until a recovery drops that turn; by default each
+        call has a new one. Closing the generator stops waiting; the turn runs
+        on until ``cancel``."""
+        body = _to_wire({"prompt": prompt, "env": env, "timeout_seconds": timeout_seconds})
+        index = self._start_turn(name, body, idempotency_key or str(uuid.uuid4()))
+        for frame in self._cloud.follow(f"{_session_path(name)}/turns/{index}/events"):
+            if frame.event == "event":
+                yield AgentStreamItem("event", index=index, seq=int(frame.id), event=json.loads(frame.data))
+            elif frame.event == "done":
+                yield AgentStreamItem("done", turn=_from_wire(AgentTurn, json.loads(frame.data)))
+                return
+
+    def _start_turn(self, name: str, body: dict[str, Any], key: str) -> int:
+        deadline = time.monotonic() + _RESUMABLE_BUDGET_S
+        while True:
+            try:
+                accepted = self._cloud.fetch(
+                    "POST",
+                    f"{_session_path(name)}/turns",
+                    body,
+                    headers={"idempotency-key": key},
+                    idempotent=True,
+                    timeout=CLOUD_START_TIMEOUT_S,
+                )
+                return int(accepted["turn"])
+            except SmolError as error:
+                # A session being set up or recovered takes the turn once that is done.
+                if error.status != 409 or time.monotonic() >= deadline:
+                    raise
+                session = self.get(name)
+                if self._settled(session) is session and not error.recovery_pending:
+                    raise
+
+    def events(self, name: str, after: Optional[str] = None) -> Generator[AgentStreamItem, None, None]:
+        """Follow the whole session: its turns so far, the running one, and
+        those after it, until the session is deleted. Pass the last ``id``
+        received as ``after`` to carry on from there."""
+        # The last event held of each turn, known by its number and its start: after a
+        # rewind the server sends everything again, and a number may name another turn.
+        held: dict[tuple[str, str], float] = {}
+        opened = False
+        try:
+            for frame in self._cloud.follow(f"{_session_path(name)}/events", after):
+                opened = True
+                if frame.event == "session":
+                    yield AgentStreamItem("session", session=_session_from(json.loads(frame.data)))
+                if frame.event not in ("event", "done"):
+                    continue
+                index, at, start = frame.id.split(":", 2)
+                seq = float("inf") if at == "done" else int(at)
+                if seq <= held.get((index, start), -1):
+                    continue
+                held[(index, start)] = seq
+                data = json.loads(frame.data)
+                if frame.event == "done":
+                    yield AgentStreamItem("done", id=frame.id, turn=_from_wire(AgentTurn, data))
+                else:
+                    yield AgentStreamItem(
+                        "event", id=frame.id, index=data["turn"], seq=data["seq"], event=data["event"]
+                    )
+        except SmolError as error:
+            if not (opened and error.code == "NOT_FOUND"):
+                raise
 
     def _post(self, name: str, action: str, body: Optional[dict[str, Any]] = None) -> Any:
         path = f"{_session_path(name)}/{action}"

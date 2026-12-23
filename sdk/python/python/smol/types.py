@@ -789,6 +789,24 @@ class AgentSessionPage:
 
 
 @dataclass
+class AgentStreamItem:
+    """One item of a turn's or a session's stream, by ``kind``."""
+
+    kind: str
+    """``event``: the agent did something in turn ``index``. ``done``: ``turn``
+    finished. ``session``: ``session`` changed (``events`` only)."""
+    index: Optional[int] = None
+    seq: Optional[int] = None
+    event: Optional[dict[str, Any]] = None
+    """What it did, by its ``type``: ``started``, ``text``, ``tool_use``,
+    ``tool_result``, ``finished``, ``stderr`` or ``other``."""
+    turn: Optional[AgentTurn] = None
+    session: Optional[AgentSession] = None
+    id: Optional[str] = None
+    """What ``events`` resumes ``after``."""
+
+
+@dataclass
 class AgentViewToken:
     """A short-lived token that reads one session."""
 
