@@ -1098,7 +1098,7 @@ class LocalTransport implements Transport {
 // Cloud (smolfleet /v1)
 // ---------------------------------------------------------------------------
 
-interface CloudConn {
+export interface CloudConn {
   baseUrl: string;
   apiKey: string;
   /** The caller's `fetch` (ConnectOptions.fetch), when it supplied one. */
@@ -1151,7 +1151,7 @@ export function checkCloudFileSize(path: string, bytes: number): void {
 // Starting can include a cold image pull. Keep ordinary API calls short, but
 // give this explicitly long-running operation the same bounded window already
 // used by checkpoint restore.
-const CLOUD_START_TIMEOUT_MS = 30 * 60 * 1_000;
+export const CLOUD_START_TIMEOUT_MS = 30 * 60 * 1_000;
 // Sent on a start or resume that `waitForReady` follows: the control plane then
 // checks readiness at once and answers with it, instead of leaving it to a
 // periodic pass seconds later. It bounds the wait, so the poll still decides.
@@ -1221,6 +1221,7 @@ async function cloudError(res: Response, what: string): Promise<SmolError> {
       problemCode: problem.code,
       retryable: problem.retryable ?? retryableStatus(res.status),
       retryAfterMs: retryAfterMs(res.headers.get("retry-after")),
+      detail: text,
     },
   );
 }
@@ -1270,7 +1271,7 @@ export function sdkMayRetry(status: number, method: string, idempotent: boolean)
   return idempotent || method === "GET" || method === "HEAD" || method === "PUT" || method === "DELETE";
 }
 
-async function cloudFetch<T = unknown>(
+export async function cloudFetch<T = unknown>(
   conn: CloudConn,
   method: string,
   path: string,
@@ -1316,7 +1317,7 @@ async function cloudFetch<T = unknown>(
 }
 
 /** Sleep `ms`, rejecting with the abort reason if `signal` fires first. */
-function sleepUnlessAborted(ms: number, signal: AbortSignal | undefined): Promise<void> {
+export function sleepUnlessAborted(ms: number, signal: AbortSignal | undefined): Promise<void> {
   signal?.throwIfAborted();
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
@@ -3323,7 +3324,7 @@ function cacheDiskBody(ref: CacheDiskRef): Schemas["MachineCacheDiskSpec"] {
 
 /** The control plane and key a cloud operation uses: explicit options, then
  *  the environment, then the CLI session. */
-function cloudConnFor(conn: ConnectOptions, operation: string): CloudConn {
+export function cloudConnFor(conn: ConnectOptions, operation: string): CloudConn {
   const explicitKey = conn.apiKey ?? process.env.SMOL_CLOUD_TOKEN;
   const { apiKey: cliKey, endpoint: cliUrl } = cliSession(conn.target);
   const key = explicitKey ?? cliKey ?? cliConfigApiKey();

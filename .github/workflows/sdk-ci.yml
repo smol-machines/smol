@@ -101,6 +101,7 @@ jobs:
           bun test/cloud-mock.ts
           bun test/cloud-deferred-ports.ts
           bun test/cloud-ready-no-ports.ts
+          bun test/cloud-agents.ts
       - name: Identify engine build inputs
         id: engine
         working-directory: ${{ github.workspace }}/monorepo

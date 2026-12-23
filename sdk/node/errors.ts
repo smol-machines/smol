@@ -15,6 +15,8 @@ export interface CloudErrorDetail {
   retryable: boolean;
   /** How long the server asked callers to wait before retrying (ms). */
   retryAfterMs?: number | undefined;
+  /** The server's own sentence. */
+  detail?: string | undefined;
 }
 
 /** The stable codes a `SmolError` carries, to branch on instead of matching
@@ -33,6 +35,7 @@ export interface CloudErrorDetail {
  *    target.
  *  - `KVM_UNAVAILABLE`, `HYPERVISOR_UNAVAILABLE`: this host cannot run
  *    machines. `STORAGE_ERROR`, `MOUNT_ERROR`: disk or mount failures.
+ *  - `BUILD_FAILED`: an agent version did not build.
  *  - `COMMAND_FAILED`: a command exited non-zero (`assertSuccess()`).
  *  - `TIMEOUT`, `CONNECTION`, `UNAUTHORIZED`: cloud transport failures.
  *  - `SMOLVM_ERROR`: anything not classified above. */
@@ -50,6 +53,7 @@ export type SmolErrorCode =
   | "HYPERVISOR_UNAVAILABLE"
   | "STORAGE_ERROR"
   | "MOUNT_ERROR"
+  | "BUILD_FAILED"
   | "COMMAND_FAILED"
   | "TIMEOUT"
   | "CONNECTION"
@@ -69,7 +73,9 @@ export class SmolError extends Error {
   readonly retryable: boolean;
   /** How long the server asked callers to wait before retrying (ms). */
   readonly retryAfterMs?: number | undefined;
-  constructor(code: SmolErrorCode, message: string, detail?: CloudErrorDetail) {
+  /** The server's own sentence, without the request around it. */
+  readonly detail?: string | undefined;
+  constructor(code: SmolErrorCode, message: string, detail?: Partial<CloudErrorDetail>) {
     super(message);
     this.name = new.target.name;
     this.code = code;
@@ -77,6 +83,7 @@ export class SmolError extends Error {
     this.problemCode = detail?.problemCode;
     this.retryable = detail?.retryable ?? false;
     this.retryAfterMs = detail?.retryAfterMs;
+    this.detail = detail?.detail;
   }
 }
 

@@ -32,6 +32,15 @@ export type {
   RolloutPrompt,
   RolloutSampling,
 } from './rollout';
+export { AgentClient } from './agent';
+export type {
+  AgentSeries,
+  AgentVersion,
+  AgentVersionSpec,
+  CreateAgentSeriesOptions,
+  PublishAgentVersionOptions,
+  UpdateAgentSeriesOptions,
+} from './agent';
 export { SmolError, NotSupportedError, InvalidConfigError, ExecutionError } from './errors';
 export type { SmolErrorCode } from './errors';
 export type { CloudCheckpointInfo } from './transport';
