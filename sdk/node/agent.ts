@@ -1,6 +1,7 @@
 /** Managed agents on smol cloud: agent series with their versions, and the
  *  sessions started from them. Cloud only. */
 
+import { randomUUID } from "node:crypto";
 import { SmolError } from "./errors";
 import {
   CLOUD_START_TIMEOUT_MS,
@@ -114,8 +115,44 @@ export interface StartAgentOptions {
   signal?: AbortSignal;
 }
 
+export interface AgentTurnOptions {
+  /** Environment for this turn's process. */
+  env?: Record<string, string>;
+  timeoutSeconds?: number;
+  /** Sending the same prompt with the same key again returns the same turn,
+   *  e.g. after this process restarted, until a recovery drops that turn.
+   *  Default: a new key per call. */
+  idempotencyKey?: string;
+  /** Stops waiting; the turn runs on until `cancel`. */
+  signal?: AbortSignal;
+}
+
+/** Something the agent did during a turn, as its harness reported it. */
+export type AgentEvent =
+  | { type: "started"; session_id: string }
+  | { type: "text"; text: string }
+  | { type: "tool_use"; name: string; input: unknown }
+  | { type: "tool_result"; output: string; is_error: boolean }
+  | { type: "finished"; result: string | null; is_error: boolean; cost_usd: number | null }
+  | { type: "stderr"; line: string }
+  | { type: "other"; [field: string]: unknown };
+
+/** One item of a turn's stream: each event as it happens, then the finished
+ *  turn. `index` is the turn's number, as `AgentTurn.index`. */
+export type AgentTurnEvent =
+  | { kind: "event"; index: number; seq: number; event: AgentEvent }
+  | { kind: "done"; turn: AgentTurn };
+
+/** One item of a session's stream: its turns' events, and the session itself
+ *  whenever it changes. `id` is what `events` resumes `after`. */
+export type AgentSessionEvent =
+  | (AgentTurnEvent & { id: string })
+  | { kind: "session"; session: AgentSession };
+
 /** How often a build or a session being set up is read again (ms). */
 const POLL_MS = 1_000;
+/** A stream sends a comment every 15 s; one quiet for this long is dead (ms). */
+const STREAM_STALL_MS = 60_000;
 
 function seriesPath(name: string): string {
   return `/v1/agent-series/${encodeURIComponent(name)}`;
@@ -147,6 +184,95 @@ function sessionError(session: AgentSession, otherwise: string): SmolError {
       recoveryPending: session.recoveryPending,
     },
   );
+}
+
+interface Frame {
+  event: string;
+  id: string;
+  data: string;
+}
+
+/** The server-sent events of one response, until it closes. A frame cut off by
+ *  the close is dropped: the server sends it again on the next request. */
+async function* readFrames(res: Response, signal: AbortSignal | undefined): AsyncGenerator<Frame> {
+  if (!res.body) return;
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  const stop = () => void reader.cancel().catch(() => {});
+  signal?.addEventListener("abort", stop, { once: true });
+  let buffer = "";
+  let frame: Frame = { event: "", id: "", data: "" };
+  try {
+    for (;;) {
+      signal?.throwIfAborted();
+      const stalled = setTimeout(stop, STREAM_STALL_MS);
+      let chunk: ReadableStreamReadResult<Uint8Array>;
+      try {
+        chunk = await reader.read();
+      } catch (e) {
+        throw new SmolError("CONNECTION", `agent event stream was cut off: ${(e as Error).message}`);
+      } finally {
+        clearTimeout(stalled);
+      }
+      signal?.throwIfAborted();
+      if (chunk.done) return;
+      const lines = (buffer + decoder.decode(chunk.value, { stream: true })).split("\n");
+      buffer = lines.pop() ?? "";
+      for (const raw of lines) {
+        const line = raw.endsWith("\r") ? raw.slice(0, -1) : raw;
+        const [, field, value = ""] = /^(event|id|data): ?(.*)$/s.exec(line) ?? [];
+        if (line === "") {
+          if (frame.event) yield frame;
+          frame = { event: "", id: "", data: "" };
+        } else if (field === "data") {
+          frame.data += frame.data ? `\n${value}` : value;
+        } else if (field === "event" || field === "id") {
+          frame[field] = value;
+        }
+      }
+    }
+  } finally {
+    signal?.removeEventListener("abort", stop);
+    await reader.cancel().catch(() => {});
+  }
+}
+
+/** Follow an event stream across dropped connections: each time it closes it
+ *  is opened again after the last `id` received. The caller stops at its end. */
+async function* follow(
+  conn: CloudConn,
+  path: string,
+  after: string | undefined,
+  signal: AbortSignal | undefined,
+): AsyncGenerator<Frame> {
+  let failingSince: number | undefined;
+  for (let attempt = 0; ; attempt++) {
+    let failure = new SmolError("CONNECTION", `cloud GET ${path} kept closing`);
+    try {
+      const res = await cloudFetch<Response>(conn, "GET", `${path}${query({ after })}`, {
+        accept: "response",
+        signal,
+      });
+      for await (const frame of readFrames(res, signal)) {
+        // The server ends a stream it could not read on with; read it again.
+        if (frame.event === "error") throw new SmolError("CONNECTION", frame.data);
+        failingSince = undefined;
+        attempt = 0;
+        if (frame.id) after = frame.id;
+        yield frame;
+      }
+    } catch (error) {
+      // A 409 here is a view token's session being recovered.
+      const again =
+        error instanceof SmolError &&
+        (error.retryable || isConflict(error) || ["CONNECTION", "TIMEOUT"].includes(error.code));
+      if (!again) throw error;
+      failure = error;
+    }
+    failingSince ??= Date.now();
+    if (Date.now() - failingSince >= RESUMABLE_BUDGET_MS) throw failure;
+    await sleepUnlessAborted(failure.retryAfterMs ?? Math.min(500 * 2 ** attempt, 10_000), signal);
+  }
 }
 
 /** The series of an {@link AgentClient}. */
@@ -247,6 +373,8 @@ class AgentSeriesClient {
  * await agents.series.publish("support", { harness: "claude-code", instructions: "Be brief." });
  *
  * await agents.start("support", "support-u123");
+ * const turn = await agents.send("support-u123", "Where is my order?");
+ * console.log(turn.result);
  * await agents.end("support-u123");
  * ```
  *
@@ -318,6 +446,104 @@ export class AgentClient {
     page: { after?: string; limit?: number; project?: string; series?: string } = {},
   ): Promise<{ items: AgentSessionSummary[]; nextCursor?: string | null }> {
     return cloudFetch(this.#conn, "GET", `/v1/agents${query(page)}`);
+  }
+
+  /** Send a prompt and wait for the finished turn. Check its `status`: a turn
+   *  that failed or was cancelled is returned, not thrown. */
+  async send(name: string, prompt: string, options: AgentTurnOptions = {}): Promise<AgentTurn> {
+    for await (const item of this.stream(name, prompt, options)) {
+      if (item.kind === "done") return item.turn;
+    }
+    throw new SmolError("CONNECTION", "agent event stream ended before the turn did");
+  }
+
+  /** Send a prompt and yield the turn's events as they happen, then the
+   *  finished turn. A dropped connection resumes after the last event. */
+  async *stream(
+    name: string,
+    prompt: string,
+    options: AgentTurnOptions = {},
+  ): AsyncGenerator<AgentTurnEvent> {
+    const { idempotencyKey = randomUUID(), signal, ...rest } = options;
+    const index = await this.#startTurn(name, { prompt, ...rest }, idempotencyKey, signal);
+    const path = `${sessionPath(name)}/turns/${index}/events`;
+    for await (const { event, id, data } of follow(this.#conn, path, undefined, signal)) {
+      if (event === "event") yield { kind: "event", index, seq: Number(id), event: JSON.parse(data) };
+      if (event === "done") {
+        yield { kind: "done", turn: JSON.parse(data) };
+        return;
+      }
+    }
+  }
+
+  async #startTurn(
+    name: string,
+    json: Schemas["SendAgentTurnRequest"],
+    key: string,
+    signal: AbortSignal | undefined,
+  ): Promise<number> {
+    const deadline = Date.now() + RESUMABLE_BUDGET_MS;
+    for (;;) {
+      try {
+        const accepted = await cloudFetch<Schemas["AgentTurnAccepted"]>(
+          this.#conn,
+          "POST",
+          `${sessionPath(name)}/turns`,
+          {
+            json,
+            headers: { "idempotency-key": key },
+            idempotent: true,
+            timeoutMs: CLOUD_START_TIMEOUT_MS,
+            signal,
+          },
+        );
+        return accepted.turn;
+      } catch (error) {
+        // A session being set up or recovered takes the turn once that is done.
+        if (!isConflict(error) || Date.now() >= deadline) throw error;
+        const session = await this.get(name);
+        const settled = await this.#settled(session, signal);
+        if (settled === session && !(error as SmolError).recoveryPending) throw error;
+      }
+    }
+  }
+
+  /** Follow the whole session: its turns so far, the running one, and those
+   *  after it, until the session is deleted. Pass the last `id` received as
+   *  `after` to carry on from there. */
+  async *events(
+    name: string,
+    options: { after?: string; signal?: AbortSignal } = {},
+  ): AsyncGenerator<AgentSessionEvent> {
+    // The last event held of each turn, known by its number and its start: after a rewind
+    // the server sends everything again, and a number may name another turn.
+    const held = new Map<string, number>();
+    let opened = false;
+    try {
+      for await (const { event, id, data } of follow(
+        this.#conn,
+        `${sessionPath(name)}/events`,
+        options.after,
+        options.signal,
+      )) {
+        opened = true;
+        if (event === "session") yield { kind: "session", session: JSON.parse(data) };
+        if (event !== "event" && event !== "done") continue;
+        const [index, at, ...start] = id.split(":");
+        const turn = [index, ...start].join(":");
+        const seq = at === "done" ? Infinity : Number(at);
+        if (seq <= (held.get(turn) ?? -1)) continue;
+        held.set(turn, seq);
+        if (event === "done") {
+          yield { kind: "done", id, turn: JSON.parse(data) };
+        } else {
+          const item = JSON.parse(data) as { turn: number; seq: number; event: AgentEvent };
+          yield { kind: "event", id, index: item.turn, seq: item.seq, event: item.event };
+        }
+      }
+    } catch (error) {
+      if (!(opened && error instanceof SmolError && error.code === "NOT_FOUND")) throw error;
+    }
   }
 
   #post<T>(name: string, action: string, json?: unknown): Promise<T> {

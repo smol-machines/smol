@@ -34,13 +34,17 @@ export type {
 } from './rollout';
 export { AgentClient } from './agent';
 export type {
+  AgentEvent,
   AgentNextAction,
   AgentReason,
   AgentSeries,
   AgentSession,
+  AgentSessionEvent,
   AgentSessionSummary,
   AgentStatus,
   AgentTurn,
+  AgentTurnEvent,
+  AgentTurnOptions,
   AgentUsage,
   AgentVersion,
   AgentVersionSpec,
