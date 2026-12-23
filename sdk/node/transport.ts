@@ -74,6 +74,7 @@ import type {
 // `smolfleet-api` Rust types. Typing the cloud payloads against these makes the
 // type checker flag any drift from the server contract.
 import type { components } from "./generated/smolfleet";
+import type { AgentNextAction } from "./agent";
 
 type Schemas = components["schemas"];
 type CreateMachineRequest = Schemas["CreateMachineRequest"];
@@ -1199,8 +1200,8 @@ export function encodePath(p: string): string {
  *  body and headers say about retrying. */
 async function cloudError(res: Response, what: string): Promise<SmolError> {
   const raw = await res.text().catch(() => "");
-  const text = errorSentence(raw);
   const problem = problemOf(raw);
+  const text = problem.message ?? errorSentence(raw);
   // Surface the server's correlation id (every response carries `x-request-id`)
   // in the error message — clients see the error body but not headers, so
   // without this the id is invisible and support can't correlate the call.
@@ -1208,11 +1209,13 @@ async function cloudError(res: Response, what: string): Promise<SmolError> {
   const code =
     problem.code === "machine_interrupted"
       ? "MACHINE_INTERRUPTED"
-      : res.status === 404
-        ? "NOT_FOUND"
-        : res.status === 401
-          ? "UNAUTHORIZED"
-          : "SMOLVM_ERROR";
+      : problem.reason === "version_retired"
+        ? "RETIRED"
+        : res.status === 404
+          ? "NOT_FOUND"
+          : res.status === 401
+            ? "UNAUTHORIZED"
+            : "SMOLVM_ERROR";
   return new SmolError(
     code,
     `${what} → ${res.status}${text ? `: ${text}` : ""}${rid ? ` [request id: ${rid}]` : ""}`,
@@ -1222,6 +1225,9 @@ async function cloudError(res: Response, what: string): Promise<SmolError> {
       retryable: problem.retryable ?? retryableStatus(res.status),
       retryAfterMs: retryAfterMs(res.headers.get("retry-after")),
       detail: text,
+      reason: problem.reason,
+      next: problem.next,
+      recoveryPending: problem.recoveryPending,
     },
   );
 }
@@ -1241,7 +1247,14 @@ export function retryAfterMs(header: string | null, now = Date.now()): number | 
 }
 
 /** What a failed response's problem body says, beyond its sentence. */
-function problemOf(body: string): { code?: string; retryable?: boolean } {
+function problemOf(body: string): {
+  code?: string;
+  retryable?: boolean;
+  reason?: string;
+  message?: string;
+  next?: AgentNextAction[];
+  recoveryPending?: boolean;
+} {
   try {
     const parsed: unknown = JSON.parse(body.trim());
     if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
@@ -1249,6 +1262,10 @@ function problemOf(body: string): { code?: string; retryable?: boolean } {
       return {
         ...(typeof fields.code === "string" ? { code: fields.code } : {}),
         ...(typeof fields.retryable === "boolean" ? { retryable: fields.retryable } : {}),
+        ...(typeof fields.reason === "string" ? { reason: fields.reason } : {}),
+        ...(typeof fields.message === "string" ? { message: fields.message } : {}),
+        ...(Array.isArray(fields.next) ? { next: fields.next as AgentNextAction[] } : {}),
+        ...(fields.recoveryPending === true ? { recoveryPending: true } : {}),
       };
     }
   } catch {
@@ -1431,7 +1448,7 @@ const RESUMABLE_WAIT_S = 20;
 const RESUMABLE_READ_TIMEOUT_MS = (RESUMABLE_WAIT_S + 30) * 1000;
 /** How long failures in a row are retried before the exec is given up on
  *  (the command keeps running on the node meanwhile). */
-const RESUMABLE_BUDGET_MS = 10 * 60_000;
+export const RESUMABLE_BUDGET_MS = 10 * 60_000;
 
 /** One answer from a start or a read. */
 interface ResumableAnswer {

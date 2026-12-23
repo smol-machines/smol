@@ -1,9 +1,10 @@
-/** Managed agents on smol cloud: agent series with their versions.
- *  Cloud only. */
+/** Managed agents on smol cloud: agent series with their versions, and the
+ *  sessions started from them. Cloud only. */
 
 import { SmolError } from "./errors";
 import {
   CLOUD_START_TIMEOUT_MS,
+  RESUMABLE_BUDGET_MS,
   cloudConnFor,
   cloudFetch,
   sleepUnlessAborted,
@@ -13,6 +14,80 @@ import type { ConnectOptions } from "./types";
 import type { components } from "./generated/smolfleet";
 
 type Schemas = components["schemas"];
+
+/** What a session is doing. A newer control plane may add to it. */
+export type AgentStatus =
+  | "starting"
+  | "ready"
+  | "turning"
+  | "cancelling"
+  | "rewinding"
+  | "forking"
+  | "pausing"
+  | "resuming"
+  | "deleting"
+  | "interrupted"
+  | "failed"
+  | "retired"
+  | "detached"
+  | (string & {});
+
+/** Why a session is in its status. A newer control plane may add to it. */
+export type AgentReason =
+  | "machine_paused"
+  | "machine_stopped"
+  | "machine_host_down"
+  | "machine_lost"
+  | "machine_deleted"
+  | "machine_error"
+  | "machine_unsettled"
+  | "machine_stopped_during_turn"
+  | "machine_credentials_changed"
+  | "retiring"
+  | "setup_interrupted"
+  | "turn_interrupted"
+  | "turn_unconfirmed_exit"
+  | "recovering"
+  | "recovered"
+  | "recovery_exhausted"
+  | "recovery_failed"
+  | "recovery_lost_name"
+  | "no_checkpoint"
+  | "version_retired"
+  | "detached"
+  | (string & {});
+
+/** One call a session takes in its present state. */
+export type AgentNextAction = Omit<Schemas["AgentNextAction"], "action"> & {
+  action:
+    | "turn"
+    | "cancel"
+    | "pause"
+    | "resume"
+    | "rewind"
+    | "branch"
+    | "recover"
+    | "detach"
+    | "delete"
+    | (string & {});
+};
+
+interface Explained {
+  status: AgentStatus;
+  reason?: AgentReason | null;
+  next?: AgentNextAction[];
+}
+
+/** A session: one running copy of an agent, addressed by its name. */
+export type AgentSession = Omit<Schemas["AgentInfo"], keyof Explained> & Explained;
+/** A session as `list` returns it, without its turns. */
+export type AgentSessionSummary = Omit<Schemas["AgentSummary"], keyof Explained> & Explained;
+/** One prompt and its result. */
+export type AgentTurn = Schemas["AgentTurnInfo"];
+/** A session's machine with its usage and cost so far this billing period. */
+export type AgentUsage = Schemas["AgentMachineDetail"];
+export type AgentViewToken = Schemas["AgentViewToken"];
+export type AgentViewTokenOptions = Schemas["CreateAgentViewTokenRequest"];
 
 /** An agent named once in the account, living in one project. */
 export type AgentSeries = Schemas["AgentSeriesInfo"];
@@ -31,16 +106,47 @@ export interface PublishAgentVersionOptions {
   signal?: AbortSignal;
 }
 
-/** How often a build is read again (ms). */
+export interface StartAgentOptions {
+  /** A ready version to start from instead of the current one. */
+  version?: number;
+  /** Pass false to return while the session is still `starting`. */
+  wait?: boolean;
+  signal?: AbortSignal;
+}
+
+/** How often a build or a session being set up is read again (ms). */
 const POLL_MS = 1_000;
 
 function seriesPath(name: string): string {
   return `/v1/agent-series/${encodeURIComponent(name)}`;
 }
 
+function sessionPath(name: string): string {
+  return `/v1/agents/${encodeURIComponent(name)}`;
+}
+
 function query(fields: Record<string, string | number | boolean | undefined>): string {
   const set = Object.entries(fields).filter(([, value]) => value !== undefined);
   return set.length ? `?${new URLSearchParams(set.map(([key, value]) => [key, String(value)]))}` : "";
+}
+
+function isConflict(error: unknown): boolean {
+  return error instanceof SmolError && error.status === 409;
+}
+
+/** The error for a session whose state does not allow a call. */
+function sessionError(session: AgentSession, otherwise: string): SmolError {
+  const why = session.message ?? otherwise;
+  return new SmolError(
+    session.status === "retired" ? "RETIRED" : "INVALID_STATE",
+    `agent session '${session.name}' is ${session.status}: ${why}`,
+    {
+      detail: why,
+      reason: session.reason ?? undefined,
+      next: session.next,
+      recoveryPending: session.recoveryPending,
+    },
+  );
 }
 
 /** The series of an {@link AgentClient}. */
@@ -132,20 +238,218 @@ class AgentSeriesClient {
 }
 
 /**
- * Managed agents on smol cloud: name an agent once as a series and publish
- * versions of it.
+ * Managed agents on smol cloud: name an agent once as a series, publish
+ * versions of it, and give each user a session of their own.
  *
  * ```ts
  * const agents = new AgentClient();
  * await agents.series.create({ name: "support", project: "agents", credentials: ["anthropic"] });
  * await agents.series.publish("support", { harness: "claude-code", instructions: "Be brief." });
+ *
+ * await agents.start("support", "support-u123");
+ * await agents.end("support-u123");
  * ```
+ *
+ * A refused call throws a `SmolError`; for a session it carries the API's
+ * `reason`, and in `next` the calls the session takes now.
  */
 export class AgentClient {
   readonly series: AgentSeriesClient;
+  readonly #conn: CloudConn;
 
   constructor(conn: ConnectOptions = {}) {
-    const cloud = cloudConnFor(conn, "managed agents run on smol cloud only: AgentClient");
-    this.series = new AgentSeriesClient(cloud);
+    this.#conn = cloudConnFor(conn, "managed agents run on smol cloud only: AgentClient");
+    this.series = new AgentSeriesClient(this.#conn);
+  }
+
+  /** Start session `name` from the series' current version and wait until it
+   *  is ready. A session of that series already under the name is returned. */
+  async start(series: string, name: string, options: StartAgentOptions = {}): Promise<AgentSession> {
+    const { version, wait = true, signal } = options;
+    let session = await cloudFetch<AgentSession>(this.#conn, "POST", "/v1/agents", {
+      json: { name, series, ...(version !== undefined ? { version } : {}) },
+      idempotent: true,
+      signal,
+    });
+    if (wait) session = await this.#settled(session, signal);
+    if (session.status === "failed" || session.status === "retired") {
+      throw sessionError(session, "it did not start");
+    }
+    return session;
+  }
+
+  /** Read a session until it is neither being set up nor recovered. */
+  async #settled(session: AgentSession, signal?: AbortSignal): Promise<AgentSession> {
+    const deadline = Date.now() + RESUMABLE_BUDGET_MS;
+    let recovering = false;
+    while (session.status === "starting" || session.recoveryPending) {
+      recovering ||= session.recoveryPending ?? false;
+      if (recovering && Date.now() >= deadline) {
+        throw sessionError(session, "its automatic recovery has not finished");
+      }
+      await sleepUnlessAborted(POLL_MS, signal);
+      try {
+        session = await this.get(session.name);
+      } catch (error) {
+        // Recovery frees the name for a moment before the new session takes it.
+        const missing = error instanceof SmolError && error.code === "NOT_FOUND";
+        if (!(recovering && missing)) throw error;
+      }
+    }
+    return session;
+  }
+
+  /** The session, its turns, and what it takes next. */
+  async get(name: string): Promise<AgentSession> {
+    const deadline = Date.now() + RESUMABLE_BUDGET_MS;
+    for (;;) {
+      try {
+        return await cloudFetch<AgentSession>(this.#conn, "GET", sessionPath(name));
+      } catch (error) {
+        // Only a view token meets a 409 here, while its session is recovered.
+        if (!isConflict(error) || Date.now() >= deadline) throw error;
+        await sleepUnlessAborted(POLL_MS, undefined);
+      }
+    }
+  }
+
+  /** A page of the sessions this key reaches; `project` is a project id, `series` a name. */
+  list(
+    page: { after?: string; limit?: number; project?: string; series?: string } = {},
+  ): Promise<{ items: AgentSessionSummary[]; nextCursor?: string | null }> {
+    return cloudFetch(this.#conn, "GET", `/v1/agents${query(page)}`);
+  }
+
+  #post<T>(name: string, action: string, json?: unknown): Promise<T> {
+    const path = `${sessionPath(name)}/${action}`;
+    return cloudFetch<T>(this.#conn, "POST", path, { json, timeoutMs: CLOUD_START_TIMEOUT_MS });
+  }
+
+  /** Stop the running turn, or `turn`; the next turn starts the machine again. */
+  async cancel(name: string, turn?: number): Promise<void> {
+    const session = turn == null ? await this.get(name) : undefined;
+    // An interrupted session has none running, and its newest turn is what a cancel ends.
+    const cut = session?.status === "interrupted" ? session.turns.at(-1)?.index : undefined;
+    const running = turn ?? session?.runningTurn ?? cut;
+    if (running == null) {
+      throw new SmolError("CONFLICT", `agent session '${name}' has no running turn`);
+    }
+    await this.#post(name, `turns/${running}/cancel`);
+  }
+
+  /** Save the session's machine and stop it; the next turn resumes it. */
+  async pause(name: string): Promise<void> {
+    await this.#post(name, "pause");
+  }
+
+  /** Start a paused session's machine ahead of its next turn. */
+  async resume(name: string): Promise<void> {
+    await this.#post(name, "resume");
+  }
+
+  /** Return the session to the moment after `turn`, forgetting later turns. */
+  rewind(name: string, turn: number): Promise<AgentSession> {
+    return this.#post<AgentSession>(name, "rewind", { turn });
+  }
+
+  /** Start session `newName` from the moment after `turn` of this one. */
+  branch(name: string, turn: number, newName: string): Promise<AgentSession> {
+    return this.#post<AgentSession>(name, "branch", { name: newName, turn });
+  }
+
+  /** Continue a failed session from its newest checkpointed turn, in a new
+   *  session named `newName` (default `<name>-r1`, `-r2`, ...); use the name on
+   *  the returned session from then on, and `end` the failed one when done with
+   *  it. With no finished turn to lose, this is `restart`; otherwise a session
+   *  with no checkpoint left is refused. An interrupted turn is cancelled first,
+   *  which may be all the session needs: it is then returned under its own name.
+   *  While automatic recovery is pending, waits for it and returns its session. */
+  async recover(name: string, newName?: string): Promise<AgentSession> {
+    let failed = await this.get(name);
+    const interrupted = failed.status === "interrupted";
+    if (interrupted) {
+      await this.cancel(name);
+      failed = await this.get(name);
+    }
+    const session = await this.#settled(failed);
+    if ((interrupted || failed.recoveryPending) && session.status !== "failed") return session;
+    const next = session.next ?? [];
+    const offers = (action: string) => next.find((call) => call.action === action);
+    const turn = offers("recover")?.turn;
+    if (turn != null) {
+      // Automatic recovery keeps a session as `<name>-failed-agt-<id>`; a name holds 48 characters.
+      const [, base = name, count = 0] = /^(.*?)(?:-r(\d+))?(?:-failed-agt-.*)?$/.exec(name) ?? [];
+      const suffix = `-r${Number(count) + 1}`;
+      return this.branch(name, turn, newName ?? base.slice(0, 48 - suffix.length) + suffix);
+    }
+    const over = offers("delete") && !offers("turn") && !offers("cancel");
+    const finished = session.turns.some((t) => t.status === "done" || t.status === "failed");
+    if (!over || session.status === "detached" || finished) {
+      throw sessionError(session, "there is nothing to recover");
+    }
+    return this.restart(name);
+  }
+
+  /** Delete the session and start the same name from its series' current
+   *  version, with an empty history. A failed session that automatic recovery
+   *  kept under a longer name is refused: that name cannot be started. */
+  async restart(name: string): Promise<AgentSession> {
+    // A recovery still pending would bring the name back after the delete.
+    const session = await this.#settled(await this.get(name));
+    if (!session.series) throw sessionError(session, "only a session of a series restarts");
+    if (name.includes("-failed-agt-")) {
+      throw sessionError(session, "it is the record of a recovery; start its series under another name");
+    }
+    await this.end(name);
+    return this.start(session.series, name);
+  }
+
+  /** Cancel the running turn, if any, and delete the session with its machine,
+   *  turns and checkpoints. */
+  async end(name: string): Promise<void> {
+    const deadline = Date.now() + RESUMABLE_BUDGET_MS;
+    for (;;) {
+      try {
+        await cloudFetch(this.#conn, "DELETE", sessionPath(name), { timeoutMs: CLOUD_START_TIMEOUT_MS });
+        return;
+      } catch (error) {
+        if (!isConflict(error) || Date.now() >= deadline) throw error;
+      }
+      // Busy: stop the turn if one runs, then wait for what it is doing.
+      try {
+        const { runningTurn } = await this.get(name);
+        if (runningTurn != null) await this.cancel(name, runningTurn);
+      } catch (error) {
+        // The turn ended first, or a recovery holds the name for a moment.
+        const passing = error instanceof SmolError && [404, 409].includes(error.status ?? 0);
+        if (!passing) throw error;
+      }
+      await sleepUnlessAborted(POLL_MS, undefined);
+    }
+  }
+
+  /** Take the session's machine out of management: it stays as the plain machine
+   *  `detachedMachineId`, and the session takes no more turns. One way. */
+  detach(name: string): Promise<AgentSession> {
+    return this.#post<AgentSession>(name, "detach");
+  }
+
+  /** The session's machine, with its usage and cost when this key may read it. */
+  usage(name: string): Promise<AgentUsage> {
+    return cloudFetch<AgentUsage>(this.#conn, "GET", `${sessionPath(name)}/usage`);
+  }
+
+  /** The last `tail` lines of the machine's console log, setup included. */
+  logs(name: string, tail = 100): Promise<string> {
+    return cloudFetch<string>(this.#conn, "GET", `${sessionPath(name)}/logs${query({ tail })}`, {
+      accept: "text",
+    });
+  }
+
+  /** Mint a short-lived token that reads this one session, for a browser. */
+  viewToken(name: string, options: AgentViewTokenOptions = {}): Promise<AgentViewToken> {
+    return cloudFetch<AgentViewToken>(this.#conn, "POST", `${sessionPath(name)}/view-token`, {
+      json: options,
+    });
   }
 }

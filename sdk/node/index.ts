@@ -34,11 +34,21 @@ export type {
 } from './rollout';
 export { AgentClient } from './agent';
 export type {
+  AgentNextAction,
+  AgentReason,
   AgentSeries,
+  AgentSession,
+  AgentSessionSummary,
+  AgentStatus,
+  AgentTurn,
+  AgentUsage,
   AgentVersion,
   AgentVersionSpec,
+  AgentViewToken,
+  AgentViewTokenOptions,
   CreateAgentSeriesOptions,
   PublishAgentVersionOptions,
+  StartAgentOptions,
   UpdateAgentSeriesOptions,
 } from './agent';
 export { SmolError, NotSupportedError, InvalidConfigError, ExecutionError } from './errors';
