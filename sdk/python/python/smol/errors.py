@@ -34,6 +34,7 @@ class SmolError(Exception):
         problem_code: Optional[str] = None,
         retryable: bool = False,
         retry_after_s: Optional[float] = None,
+        detail: Optional[str] = None,
     ) -> None:
         super().__init__(message)
         self.code = code
@@ -48,6 +49,8 @@ class SmolError(Exception):
         partly run, so the SDK leaves that retry to the caller."""
         self.retry_after_s = retry_after_s
         """How long the server asked callers to wait before retrying."""
+        self.detail = detail
+        """The server's own sentence, without the request around it."""
 
     def __str__(self) -> str:  # pragma: no cover - trivial
         return self.message

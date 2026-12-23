@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Callable, Literal, Optional
+from typing import Any, Callable, Literal, Optional
 
 __all__ = [
     "ResourceSpec",
@@ -602,3 +602,90 @@ class JobOutput:
     data: bytes
     text: str
     eof: bool
+
+
+@dataclass
+class AgentIdlePause:
+    """When an agent series' session machines pause by themselves."""
+
+    mode: str
+    """``platform`` (after ``seconds`` without activity) or ``off``."""
+    seconds: int
+
+
+@dataclass
+class AgentRollout:
+    """What happens to sessions on a version that is no longer current."""
+
+    mode: str
+    """``gradual`` (retired at an idle moment ``grace_days`` later) or ``manual``."""
+    grace_days: int
+
+
+@dataclass
+class AgentSeries:
+    """An agent named once in the account, living in one project."""
+
+    id: str
+    """What a series key's scope names, as in ``agent:run:<id>``."""
+    name: str
+    project: dict[str, str]
+    """The project its sessions' machines land in: ``id`` and ``name``."""
+    credentials: list[str]
+    recovery: str
+    """``auto`` or ``manual``."""
+    rollout: AgentRollout
+    idle_pause: AgentIdlePause
+    created_at: str
+    current_version: Optional[int] = None
+    """The version new sessions start from; ``None`` until one is built."""
+    image: Optional[str] = None
+    sessions_by_version: Optional[dict[str, int]] = None
+    """Live sessions per version; on a single series read only."""
+
+
+@dataclass
+class AgentVersionSpec:
+    """What a version builds: the agent and its environment. A field left
+    ``None`` takes the server's default."""
+
+    harness: Optional[str] = None
+    """``claude-code``, ``codex``, ``opencode`` or ``command``."""
+    model: Optional[str] = None
+    instructions: Optional[str] = None
+    setup: Optional[str] = None
+    """A shell script run once in ``/workspace`` at build time."""
+    program: Optional[list[str]] = None
+    """For the ``command`` harness; the prompt is appended."""
+    allow_hosts: Optional[list[str]] = None
+    build_hosts: Optional[list[str]] = None
+    """Hosts only the build may reach."""
+    open_network: Optional[bool] = None
+    cpus: Optional[int] = None
+    memory_mb: Optional[int] = None
+    arch: Optional[str] = None
+    desktop: Optional[bool] = None
+    checkpoints: Optional[bool] = None
+    build_timeout_seconds: Optional[int] = None
+
+
+@dataclass
+class AgentVersion:
+    """One immutable, numbered version of a series."""
+
+    version: int
+    status: str
+    """``building``, ``ready``, ``failed`` or ``pruned``."""
+    current: bool
+    spec: AgentVersionSpec
+    created_at: str
+    error: Optional[str] = None
+    """Why the build failed, with its output."""
+
+
+@dataclass
+class AgentVersionPage:
+    items: list[AgentVersion]
+    """Newest first."""
+    next_cursor: Optional[int] = None
+    """Pass as ``after`` for the next page; ``None`` on the last."""

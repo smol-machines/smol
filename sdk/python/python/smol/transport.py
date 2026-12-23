@@ -2263,6 +2263,7 @@ def _cloud_error(status: int, raw: str, headers: Any, what: str) -> SmolError:
         problem_code=problem_code,
         retryable=retryable if isinstance(retryable, bool) else _retryable_status(status),
         retry_after_s=_retry_after_s(headers.get("retry-after") if headers else None),
+        detail=str(problem.get("detail") or raw),
     )
 
 
@@ -2447,6 +2448,7 @@ def _cloud_fetch(
     accept: str = "json",
     timeout: float = CLOUD_TIMEOUT_S,
     idempotent: bool = False,
+    headers: Optional[dict[str, str]] = None,
     once: bool = False,
 ) -> Any:
     retries = 0 if once else _CLOUD_RETRIES.get((base_url, api_key), DEFAULT_CLOUD_RETRIES)
@@ -2456,6 +2458,7 @@ def _cloud_fetch(
             return _cloud_fetch_once(
                 base_url, api_key, method, path,
                 json_body=json_body, raw_body=raw_body, accept=accept, timeout=timeout, once=once,
+                headers=headers,
             )
         except SmolError as error:
             # A connection cut off (a control restarting, a dropped network) is
@@ -2484,6 +2487,7 @@ def _cloud_fetch_once(
     raw_body: Optional[bytes] = None,
     accept: str = "json",
     timeout: float = CLOUD_TIMEOUT_S,
+    headers: Optional[dict[str, str]] = None,
     once: bool = False,
 ) -> Any:
     headers = {"authorization": f"Bearer {api_key}"}

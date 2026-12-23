@@ -17,6 +17,7 @@ from .errors import (
     SmolError,
     wrap_native_error,
 )
+from .agent import AgentClient
 from .async_machine import AsyncEpisode, AsyncJob, AsyncMachine
 from .device_handoff import (
     DeviceAdapterBundle,
@@ -28,6 +29,12 @@ from .machine import CacheDisk, Episode, Filesystem, Job, Machine, Volume
 from .transport import ExecStream, local_availability, set_seed_digest_ttl
 from .rollout import RolloutClient, RolloutError, adapter_sha256
 from .types import (
+    AgentIdlePause,
+    AgentRollout,
+    AgentSeries,
+    AgentVersion,
+    AgentVersionPage,
+    AgentVersionSpec,
     CacheDiskInfo,
     CacheDiskRef,
     CacheDiskVersion,
@@ -108,6 +115,13 @@ __all__ = [
     "InvalidConfigError",
     "ExecutionError",
     "wrap_native_error",
+    "AgentClient",
+    "AgentIdlePause",
+    "AgentRollout",
+    "AgentSeries",
+    "AgentVersion",
+    "AgentVersionPage",
+    "AgentVersionSpec",
     "RolloutClient",
     "RolloutError",
     "adapter_sha256",
