@@ -38,6 +38,7 @@ from urllib.parse import quote
 
 from .errors import InvalidConfigError, NotSupportedError, SmolError, wrap_native_error
 from .types import (
+    AgentNextAction,
     ConnectOptions,
     MachineMetrics,
     JobInfo,
@@ -123,6 +124,10 @@ def _usage_report_from(r: dict[str, Any], machine_id: str) -> MachineUsageReport
         usage=dict(r.get("usage") or {}),
         cost=dict(r.get("cost") or {}),
     )
+
+
+def _next_actions_from(calls: list[dict[str, Any]]) -> list[AgentNextAction]:
+    return [AgentNextAction(c["action"], c["method"], c["path"], c.get("turn")) for c in calls]
 
 
 def _checkpoint_from(r: dict[str, Any]) -> PortableCheckpointInfo:
@@ -2246,8 +2251,11 @@ def _cloud_error(status: int, raw: str, headers: Any, what: str) -> SmolError:
         raw.strip(),
     )
     problem_code = problem.get("code") if isinstance(problem.get("code"), str) else None
+    reason = problem.get("reason") if isinstance(problem.get("reason"), str) else None
     if problem_code == "machine_interrupted":
         code = "MACHINE_INTERRUPTED"
+    elif reason == "version_retired":
+        code = "RETIRED"
     else:
         code = "NOT_FOUND" if status == 404 else "UNAUTHORIZED" if status == 401 else "SMOLVM_ERROR"
     # Surface the server's `x-request-id` correlation id — the error body is
@@ -2263,7 +2271,10 @@ def _cloud_error(status: int, raw: str, headers: Any, what: str) -> SmolError:
         problem_code=problem_code,
         retryable=retryable if isinstance(retryable, bool) else _retryable_status(status),
         retry_after_s=_retry_after_s(headers.get("retry-after") if headers else None),
-        detail=str(problem.get("detail") or raw),
+        detail=str(problem.get("message") or problem.get("detail") or raw),
+        reason=reason,
+        next=_next_actions_from(problem["next"]) if isinstance(problem.get("next"), list) else None,
+        recovery_pending=problem.get("recoveryPending") is True,
     )
 
 

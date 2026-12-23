@@ -1,4 +1,5 @@
-"""Managed agents against a mock control plane.
+"""Managed agents against a mock control plane that refuses while a
+session is busy.
 
     python tests/test_cloud_agents.py
 """
@@ -46,7 +47,7 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
-    do_GET = do_POST = _answer
+    do_GET = do_POST = do_DELETE = _answer
 
 
 def mock(answers: dict) -> None:
@@ -55,12 +56,25 @@ def mock(answers: dict) -> None:
     calls.clear()
 
 
+def writes() -> list:
+    return [route for route, *_ in calls if not route.startswith("GET")]
+
+
 def refusal(run) -> SmolError:
     try:
         run()
     except SmolError as error:
         return error
     raise AssertionError("the call was not refused")
+
+
+def session(status: str, **more) -> dict:
+    return {"name": "s", "harness": "command", "status": status, "series": "support", "createdAt": "t", **more}
+
+
+def turn(index: int, **more) -> dict:
+    base = {"index": index, "prompt": "hi", "status": "done", "startedAt": "t", "isError": False}
+    return {**base, "checkpointed": True, **more}
 
 
 def publishing(agents: AgentClient) -> None:
@@ -94,12 +108,100 @@ def publishing(agents: AgentClient) -> None:
     )
 
 
+def lifecycle(agents: AgentClient) -> None:
+    mock(
+        {
+            "DELETE agents/s": [(409, {}), (409, {}), (204, None)],
+            "GET agents/s": [(200, session("turning", runningTurn=3)), (404, {"code": "not_found"})],
+            "POST agents/s/turns/3/cancel": [(204, None)],
+        }
+    )
+    agents.end("s")
+    check(
+        "ending a busy session stops its turn first and deletes it once its name answers",
+        writes(),
+        ["DELETE agents/s", "POST agents/s/turns/3/cancel", "DELETE agents/s", "DELETE agents/s"],
+    )
+
+    cut = session("interrupted", turns=[turn(0), turn(1, status="interrupted")])
+    mock({"GET agents/s": [(200, cut)], "POST agents/s/turns/1/cancel": [(204, None)]})
+    agents.cancel("s")
+    check("cancel ends the turn an interrupted session was cut off in", writes(), ["POST agents/s/turns/1/cancel"])
+
+    gone = {"action": "delete", "method": "DELETE", "path": "/v1/agents/s"}
+    recover = {"action": "recover", "method": "POST", "path": "/v1/agents/s/branch", "turn": 2}
+    send = {"action": "turn", "method": "POST", "path": "/v1/agents/s/turns"}
+    kept = session("failed", message="no recovery offered", next=[gone], turns=[turn(0, checkpointed=False)])
+    lost = session("failed", next=[gone], turns=[turn(0, status="interrupted", checkpointed=False)])
+    pending = session("failed", recoveryPending=True)
+    restarted = ["DELETE agents/s", "POST agents"]
+    cases = [
+        ("recover continues from the turn the session offers", agents.recover,
+         [session("failed", next=[recover, gone])], None, ["POST agents/s/branch"]),
+        ("recover starts over when no turn finished", agents.recover, [lost], None, restarted),
+        ("recover keeps a session whose finished turns have no checkpoint", agents.recover,
+         [kept], "no recovery offered", []),
+        ("recover leaves a working session alone", agents.recover,
+         [session("ready", next=[send, gone])], "there is nothing to recover", []),
+        ("recover returns the session automatic recovery made", agents.recover,
+         [pending, session("ready")], None, []),
+        ("restart waits for a pending recovery before it deletes", agents.restart,
+         [pending, session("ready")], None, restarted),
+    ]
+    for label, run, reads, refused, expected in cases:
+        mock(
+            {
+                "GET agents/s": [(200, read) for read in reads],
+                "POST agents/s/branch": [(201, session("ready"))],
+                "DELETE agents/s": [(204, None)],
+                "POST agents": [(202, session("ready"))],
+            }
+        )
+        detail = refusal(lambda: run("s")).detail if refused else run("s") and None
+        waited = [route for route, *_ in calls[: len(reads)]] == ["GET agents/s"] * len(reads)
+        check(label, (writes(), detail, waited), (expected, refused, True))
+
+    cut = session("interrupted", turns=[turn(3, status="running")])
+    mock(
+        {
+            "GET agents/s": [(200, cut), (200, cut), (200, session("failed", next=[recover, gone]))],
+            "POST agents/s/turns/3/cancel": [(204, None)],
+            "POST agents/s/branch": [(201, session("ready"))],
+        }
+    )
+    agents.recover("s")
+    check("recover ends an interrupted turn first", writes(), ["POST agents/s/turns/3/cancel", "POST agents/s/branch"])
+    mock(
+        {
+            "GET agents/s": [(200, cut), (200, cut), (200, session("ready"))],
+            "POST agents/s/turns/3/cancel": [(204, None)],
+        }
+    )
+    check("recover returns a session its cancel made ready", agents.recover("s").status, "ready")
+
+    names = [
+        ("s", "s-r1"),
+        ("s-r1-failed-agt-0123456789abcdef0123456789abcdef", "s-r2"),
+        ("u" * 48, "u" * 45 + "-r1"),
+    ]
+    for name, expected in names:
+        failed = session("failed", name=name, next=[recover, gone])
+        mock({f"GET agents/{name}": [(200, failed)], f"POST agents/{name}/branch": [(201, session("ready"))]})
+        agents.recover(name)
+        check("a recovered session's name is new and one the server takes", calls[1][2], {"name": expected, "turn": 2})
+    kept = "s-failed-agt-0123456789abcdef0123456789abcdef"
+    mock({f"GET agents/{kept}": [(200, session("failed", name=kept, next=[gone]))]})
+    refusal(lambda: agents.restart(kept))
+    check("a kept failed session, whose name cannot start, is not deleted", writes(), [])
+
+
 def main() -> None:
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     base = f"http://127.0.0.1:{server.server_address[1]}"
     agents = AgentClient(ConnectOptions(base_url=base, api_key="smk_test123"))
     publishing(agents)
+    lifecycle(agents)
     server.shutdown()
     sys.exit(1 if failures else 0)
 

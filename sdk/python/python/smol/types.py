@@ -689,3 +689,112 @@ class AgentVersionPage:
     """Newest first."""
     next_cursor: Optional[int] = None
     """Pass as ``after`` for the next page; ``None`` on the last."""
+
+
+@dataclass
+class AgentNextAction:
+    """One call a session takes in its present state."""
+
+    action: str
+    """``turn``, ``cancel``, ``pause``, ``resume``, ``rewind``, ``branch``,
+    ``recover``, ``detach`` or ``delete``; a newer control plane may add to it."""
+    method: str
+    path: str
+    turn: Optional[int] = None
+    """For ``recover``: the turn it continues from."""
+
+
+@dataclass
+class AgentTurn:
+    """One prompt and its result."""
+
+    index: int
+    prompt: str
+    status: str
+    """``preparing``, ``running``, ``cancelling``, ``cancelled``, ``done``,
+    ``failed`` or ``interrupted``."""
+    started_at: str
+    is_error: bool
+    checkpointed: bool
+    """Whether the session can be rewound or branched to this turn."""
+    result: Optional[str] = None
+    """The agent's final answer, or why the turn failed."""
+    cost_usd: Optional[float] = None
+    finished_at: Optional[str] = None
+
+
+@dataclass
+class AgentMachine:
+    """The machine under a session."""
+
+    id: str
+    state: str
+    cpus: Optional[int] = None
+    memory_mb: Optional[int] = None
+    paused_by: Optional[str] = None
+    last_activity_at: Optional[str] = None
+
+
+@dataclass
+class AgentUsage(AgentMachine):
+    """A session's machine with its usage and cost so far this billing period."""
+
+    usage: Optional[MachineUsageReport] = None
+    """``None`` when the key may not read it."""
+    turn_cost_usd: float = 0.0
+    """What the session's turns cost at the model provider."""
+
+
+@dataclass
+class AgentSession:
+    """A session: one running copy of an agent, addressed by its name."""
+
+    name: str
+    status: str
+    """``starting``, ``ready``, ``turning``, ``cancelling``, ``rewinding``,
+    ``forking``, ``pausing``, ``resuming``, ``deleting``, ``interrupted``,
+    ``failed``, ``retired`` or ``detached``."""
+    harness: str
+    created_at: str
+    reason: Optional[str] = None
+    """A closed code for why it is in that status, e.g. ``machine_paused``."""
+    message: Optional[str] = None
+    """One sentence on the cause and the way forward."""
+    next: list[AgentNextAction] = field(default_factory=list)
+    """The calls the session takes now."""
+    recovery_pending: bool = False
+    """Whether automatic recovery of the session is queued or running."""
+    turns: list[AgentTurn] = field(default_factory=list)
+    """Its turns; ``list`` leaves them out."""
+    running_turn: Optional[int] = None
+    series: Optional[str] = None
+    series_id: Optional[str] = None
+    version: Optional[int] = None
+    model: Optional[str] = None
+    desktop: bool = False
+    error: Optional[str] = None
+    machine_id: Optional[str] = None
+    machine: Optional[AgentMachine] = None
+    recovered_as: Optional[str] = None
+    """On a session automatic recovery replaced: the name of the new one."""
+    detached_machine_id: Optional[str] = None
+    retires_after: Optional[str] = None
+
+
+@dataclass
+class AgentSessionPage:
+    items: list[AgentSession]
+    next_cursor: Optional[str] = None
+    """Pass as ``after`` for the next page; ``None`` on the last."""
+
+
+@dataclass
+class AgentViewToken:
+    """A short-lived token that reads one session."""
+
+    id: str
+    token: str
+    agent: str
+    expires_at: str
+    control: bool = False
+    desktop: bool = False

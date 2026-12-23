@@ -19,7 +19,10 @@ __all__ = [
 ]
 
 
-from typing import Optional
+from typing import TYPE_CHECKING, Optional
+
+if TYPE_CHECKING:
+    from .types import AgentNextAction
 
 
 class SmolError(Exception):
@@ -35,6 +38,9 @@ class SmolError(Exception):
         retryable: bool = False,
         retry_after_s: Optional[float] = None,
         detail: Optional[str] = None,
+        reason: Optional[str] = None,
+        next: Optional[list[AgentNextAction]] = None,
+        recovery_pending: bool = False,
     ) -> None:
         super().__init__(message)
         self.code = code
@@ -51,6 +57,12 @@ class SmolError(Exception):
         """How long the server asked callers to wait before retrying."""
         self.detail = detail
         """The server's own sentence, without the request around it."""
+        self.reason = reason
+        """Why an agent session refused or failed, for branching."""
+        self.next = next
+        """The calls that agent session takes now."""
+        self.recovery_pending = recovery_pending
+        """Whether automatic recovery of that agent session is queued or running."""
 
     def __str__(self) -> str:  # pragma: no cover - trivial
         return self.message
