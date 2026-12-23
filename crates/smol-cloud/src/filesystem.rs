@@ -226,8 +226,52 @@ impl MountMode {
     }
 }
 
+/// The supervisor is the sole writer to the provider pipe. Only send a hint
+/// when both ends advertised support. Never block a grant on a long poll.
+#[derive(Default)]
+struct Hints {
+    owner: Option<String>,
+    pending: Option<Receiver<bool>>,
+    retry: Option<std::time::Instant>,
+}
+
+impl Hints {
+    fn observe(&mut self, req: Option<String>, reply: Option<&Value>) {
+        let Some(session) = req else { return };
+        self.owner = reply
+            .filter(|r| r["writer"] == true && r["handoffWatch"] == true && r["handoff"] == false)
+            .map(|_| session);
+    }
+
+    fn poll(&mut self, start: impl FnOnce(String) -> Option<Receiver<bool>>) -> bool {
+        if let Some(rx) = &self.pending {
+            let changed = match rx.try_recv() {
+                Err(mpsc::TryRecvError::Empty) => return false,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.retry = Some(std::time::Instant::now() + Duration::from_secs(30));
+                    false
+                }
+                Ok(changed) => changed,
+            };
+            self.pending = None;
+            if changed {
+                // Rearm only after the provider checks the lease again.
+                return self.owner.take().is_some();
+            }
+        }
+        if self.retry.is_some_and(|at| at > std::time::Instant::now()) {
+            return false;
+        }
+        if let Some(owner) = &self.owner {
+            self.retry = Some(std::time::Instant::now() + Duration::from_secs(5));
+            self.pending = start(owner.clone());
+        }
+        false
+    }
+}
 /// Keep the handle alive to service credential requests.
 pub struct Mount {
+    hints: Hints,
     child: Child,
     input: ChildStdin,
     messages: Receiver<String>,
@@ -357,6 +401,7 @@ impl Mount {
             }
         });
         let mut mount = Self {
+            hints: Hints::default(),
             child,
             input,
             messages: rx,
@@ -417,7 +462,7 @@ impl Mount {
         msg: String,
         mut broker: impl FnMut(Option<Value>) -> Option<Value>,
     ) -> Result<()> {
-        let request = if msg == "grant" {
+        let request: Option<Value> = if msg == "grant" {
             None
         } else {
             Some(
@@ -426,12 +471,46 @@ impl Mount {
                     .ok_or_else(|| failure("Unexpected provider message."))?,
             )
         };
+        let hints = request
+            .as_ref()
+            .filter(|r| r["supportsHints"] == true)
+            .and_then(|r| r["session"].as_str())
+            .map(str::to_owned);
         let grant = broker(request);
+        self.hints.observe(hints, grant.as_ref());
         let mut line = serde_json::to_vec(&grant).map_err(|_| failure("Invalid volume grant."))?;
         line.push(b'\n');
         self.input
             .write_all(&line)
             .map_err(|_| failure("Volume provider stopped."))
+    }
+    /// Optionally accelerate a writer handoff. The normal lease timer is
+    /// sufficient when the control is old, unreachable or saturated.
+    pub fn watch_handoff(
+        &mut self,
+        name: &str,
+        client: impl FnOnce() -> Option<crate::blocking::Client>,
+    ) -> Result<()> {
+        let changed = self.hints.poll(|owner| {
+            let client = client()?.with_max_retries(0);
+            let name = name.to_owned();
+            let (tx, rx) = mpsc::channel();
+            std::thread::Builder::new()
+                .name("filesystem-watch".into())
+                .spawn(move || {
+                    if let Ok(changed) = client.watch_writer(&name, &owner) {
+                        let _ = tx.send(changed);
+                    }
+                })
+                .ok()?;
+            Some(rx)
+        });
+        if changed {
+            self.input
+                .write_all(b"handoff\n")
+                .map_err(|_| failure("Volume provider stopped."))?;
+        }
+        Ok(())
     }
     /// Service grants and ownership requests for a mount.
     pub fn service(&mut self, broker: impl FnMut(Option<Value>) -> Option<Value>) -> Result<bool> {
@@ -456,6 +535,45 @@ impl Mount {
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn dropped_watch_does_not_block_or_immediately_retry() {
+        let mut hints = Hints {
+            owner: Some("session".into()),
+            ..Hints::default()
+        };
+        assert!(!hints.poll(|_| Some(mpsc::channel().1)));
+        hints.retry = None;
+        assert!(!hints.poll(|_| panic!("retried a dropped watch immediately")));
+        assert!(hints.pending.is_none());
+        assert!(hints.retry.is_some());
+    }
+
+    #[test]
+    fn hints_need_both_capabilities_and_cannot_queue_or_outlive_ownership() {
+        let mut hints = Hints::default();
+        let active = serde_json::json!({"writer":true,"handoffWatch":true,"handoff":false});
+        let session = || Some("s".repeat(64));
+        hints.observe(None, Some(&active));
+        hints.observe(session(), Some(&serde_json::json!({"writer":true})));
+        assert!(!hints.poll(|_| panic!("old provider or server")));
+        hints.observe(session(), Some(&active));
+        let (tx, rx) = mpsc::channel();
+        assert!(!hints.poll(|owner| {
+            assert_eq!(owner, "s".repeat(64));
+            Some(rx)
+        }));
+        assert!(!hints.poll(|_| panic!("second outstanding request")));
+        tx.send(true).unwrap();
+        assert!(hints.poll(|_| unreachable!()));
+        assert!(!hints.poll(|_| panic!("rearmed before authoritative reply")));
+        hints.retry = None;
+        hints.observe(session(), Some(&active));
+        let (tx, rx) = mpsc::channel();
+        assert!(!hints.poll(|_| Some(rx)));
+        hints.observe(session(), Some(&serde_json::json!({"writer":false})));
+        tx.send(true).unwrap();
+        assert!(!hints.poll(|_| unreachable!()));
+    }
     use super::*;
     #[test]
     fn linked_runtime_reexecutes_only_the_current_binary() {

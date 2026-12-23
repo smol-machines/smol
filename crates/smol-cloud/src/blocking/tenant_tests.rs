@@ -1172,3 +1172,81 @@ fn checkpoint_preflight_cancel_closes_a_stalled_body_and_prevents_a_new_request(
     );
     assert!(untouched.rows().is_empty());
 }
+
+#[test]
+fn handoff_watch_uses_selected_account_and_session() {
+    let server = Server::new(|_, request| {
+        scoped(request);
+        assert!(request.starts_with("POST /v1/filesystems/dev/session "));
+        assert_eq!(
+            request.split_once("\r\n\r\n").unwrap().1,
+            r#"{"watch":"test-session"}"#
+        );
+        (200, String::new(), r#"{"changed":true}"#.into())
+    });
+    assert!(server.client().watch_writer("dev", "test-session").unwrap());
+    assert!(server
+        .client()
+        .watch_writer("../bad", "test-session")
+        .is_err());
+    assert_eq!(server.rows().len(), 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn supervisor_delivers_a_hint_separately_from_lease_replies() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let provider = tmp.path().join("provider");
+    std::fs::write(
+        &provider,
+        r#"#!/bin/bash
+set -eu
+echo 'session {"action":"resume","session":"test-session","supportsHints":true}'
+read -r reply
+[[ "$reply" == *handoffWatch* ]]
+echo ready
+read -r -t 5 hint
+[[ "$hint" == handoff ]]
+echo 'session {"action":"renew","session":"test-session","supportsHints":true}'
+read -r reply
+[[ "$reply" == *'"handoff":true'* ]]
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(&provider, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let server = Server::new(|n, request| {
+        scoped(request);
+        assert!(request.starts_with("POST /v1/filesystems/dev/session "));
+        let body: serde_json::Value =
+            serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap();
+        let reply = match n {
+            0 | 2 => {
+                assert_eq!(body["action"], if n == 0 { "resume" } else { "renew" });
+                serde_json::json!({"writer":true,"handoffWatch":true,"handoff":n==2})
+            }
+            1 => {
+                assert_eq!(body["watch"], "test-session");
+                serde_json::json!({"changed":true})
+            }
+            _ => unreachable!(),
+        };
+        (200, String::new(), reply.to_string())
+    });
+    let cloud = server.client();
+    let broker = |req| cloud.filesystem_message("dev", false, req).ok();
+    let mut mount = crate::filesystem::Mount::attach(
+        Some(&provider),
+        "dev",
+        tmp.path(),
+        "64MiB",
+        false,
+        broker,
+    )
+    .unwrap();
+    while mount.service(broker).unwrap() {
+        mount.watch_handoff("dev", || Some(cloud.clone())).unwrap();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(server.rows().len(), 3);
+}
