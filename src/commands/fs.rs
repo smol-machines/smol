@@ -206,6 +206,7 @@ impl FsCmd {
                 while mount
                     .service(|msg| client(tenant).ok()?.mount_message(&name, mode, msg).ok())?
                 {
+                    mount.watch_handoff(&name, || client(tenant).ok())?;
                     std::thread::sleep(Duration::from_millis(100));
                 }
             }

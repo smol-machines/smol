@@ -441,6 +441,16 @@ impl Client {
         Ok(())
     }
 
+    pub(crate) fn watch_writer(&self, name: &str, owner: &str) -> Result<bool> {
+        crate::filesystem::validate(name)?;
+        let reply: serde_json::Value = self.json(
+            reqwest::Method::POST,
+            &format!("/v1/filesystems/{name}/session"),
+            Body::Json(serde_json::json!({"watch":owner})),
+            Duration::from_secs(30),
+        )?;
+        Ok(reply["changed"] == true)
+    }
     /// Serve a supervised volume request without sending account credentials to Mighty.
     pub fn filesystem_message(
         &self,
