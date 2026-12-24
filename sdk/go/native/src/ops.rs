@@ -35,6 +35,11 @@ pub(crate) fn dispatch(op: &str, args: Value, payload: &mut Payload) -> CallResu
         "restore_checkpoint" => restore_checkpoint(parse(args)?),
         "export_checkpoint" => export_checkpoint(parse(args)?),
         "prune_checkpoint_store" => prune_checkpoint_store(parse(args)?),
+        "set_seed_digest_ttl" => {
+            let a: SeedDigestTtlArgs = parse(args)?;
+            smolvm::embedded::set_seed_digest_ttl(a.seconds);
+            Ok(Value::Null)
+        }
         "set_egress_policy" => set_egress_policy(parse(args)?),
         "set_credentials" => set_credentials(parse(args)?),
         "update_credential_values" => {
@@ -229,6 +234,11 @@ fn next_id() -> u64 {
 // ---------------------------------------------------------------------------
 // Arguments
 // ---------------------------------------------------------------------------
+
+#[derive(Deserialize)]
+struct SeedDigestTtlArgs {
+    seconds: u64,
+}
 
 #[derive(Deserialize)]
 struct Named {

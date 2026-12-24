@@ -76,6 +76,15 @@ check('localAvailability never throws and is well-formed', () => {
   }
 });
 
+check('setSeedDigestTtl refuses anything but whole seconds before loading the engine', () => {
+  for (const bad of [-1, 1.5, Number.NaN, 2 ** 32]) {
+    assert.throws(
+      () => Machine.setSeedDigestTtl(bad),
+      (e: unknown) => e instanceof SmolError && e.code === 'INVALID_CONFIG',
+    );
+  }
+});
+
 // --- toNativeConfig: scoped egress and the workload user reach the engine ---
 // Both were documented as enforced locally but never forwarded, so a machine
 // with only `allowHosts` booted with no network at all and `user` ran as the

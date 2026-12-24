@@ -261,6 +261,10 @@ Existing network connections may need to reconnect.
   the source's `/etc/machine-id` so Nx-style caches keyed by it survive).
 - `machine.checkpoint(output, { store? })`, `Machine.restoreCheckpoint(...)`,
   `Machine.exportCheckpoint(...)`, and `Machine.pruneCheckpointStore(...)`.
+- `Machine.setSeedDigestTtl(seconds)` *(local)* — let new machines start from an
+  image already on this host without asking its registry (so also offline), for
+  `seconds` after the registry last resolved it. A moved tag or revoked
+  credential is not noticed until then. Off by default; applies to the process.
 - `machine.resize({ cpus?, memoryMb?, storageGb?, overlayGb? })` *(local)* —
   add CPUs, RAM or disk to a running machine without rebooting it. Sizes are
   totals; returns the new `MachineResources`.

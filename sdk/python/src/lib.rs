@@ -1074,6 +1074,13 @@ impl Machine {
         .map_err(|error| PyRuntimeError::new_err(format!("export checkpoint: {error}")))
     }
 
+    /// Trust an image digest resolved at most `seconds` ago instead of asking the
+    /// registry on every first start; 0 turns it off. Applies to this process.
+    #[staticmethod]
+    fn set_seed_digest_ttl(seconds: u64) {
+        smolvm::embedded::set_seed_digest_ttl(seconds);
+    }
+
     /// Remove objects that no retained checkpoint in a local store references.
     #[staticmethod]
     fn prune_checkpoint_store(store: String) -> PyResult<u64> {

@@ -258,6 +258,19 @@ export class Machine {
     return localAvailability();
   }
 
+  /** Let new local machines start from an image already on this host without
+   *  asking its registry, for `seconds` after the registry last resolved it.
+   *  Without it every machine's first start asks, and fails if the registry
+   *  cannot be reached. Within the window a moved tag or a revoked credential is
+   *  not noticed. Applies to this process; 0 (the default) turns it off. Set it
+   *  before the start that first fetches the image, which is what records it. */
+  static setSeedDigestTtl(seconds: number): void {
+    if (!Number.isInteger(seconds) || seconds < 0 || seconds > 0xffffffff) {
+      throw new InvalidConfigError(`the seed digest TTL must be a whole number of seconds, got ${seconds}.`);
+    }
+    getNapiMachine().setSeedDigestTtl(seconds);
+  }
+
   /** Remove objects that no retained checkpoint in a local store references. */
   static pruneCheckpointStore(store: string): number {
     try {

@@ -112,6 +112,26 @@ func PruneCheckpointStore(store string) (int64, error) {
 // local machine and another sandbox up front.
 func CheckLocal() LocalAvailability { return localAvailability() }
 
+// SetSeedDigestTTL lets new local machines start from an image already on this
+// host without asking its registry, for ttl after the registry last resolved
+// it. Without it every machine's first start asks, and fails if the registry
+// cannot be reached. Within the window a moved tag or a revoked credential is
+// not noticed. It applies to this process; 0 (the default) turns it off, and
+// part of a second counts as a whole one. Set it before the start that first
+// fetches the image, which is what records it.
+func SetSeedDigestTTL(ttl time.Duration) error {
+	if ttl < 0 {
+		return invalidConfig("the seed digest TTL must not be negative, got " + ttl.String())
+	}
+	if err := loadNative(); err != nil {
+		return err
+	}
+	_, err := call("set_seed_digest_ttl", struct {
+		Seconds uint64 `json:"seconds"`
+	}{uint64((ttl + time.Second - 1) / time.Second)})
+	return err
+}
+
 func connOrZero(c *ConnectOptions) ConnectOptions {
 	if c == nil {
 		return ConnectOptions{}

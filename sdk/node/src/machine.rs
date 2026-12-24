@@ -418,6 +418,13 @@ impl NapiMachine {
         .map_err(|error| napi::Error::from_reason(format!("export checkpoint: {error}")))
     }
 
+    /// Trust an image digest resolved at most `seconds` ago instead of asking the
+    /// registry on every first start; 0 turns it off. Applies to this process.
+    #[napi]
+    pub fn set_seed_digest_ttl(seconds: u32) {
+        smolvm::embedded::set_seed_digest_ttl(seconds.into());
+    }
+
     /// Remove objects that no retained checkpoint in a local store references.
     #[napi]
     pub fn prune_checkpoint_store(store: String) -> napi::Result<f64> {

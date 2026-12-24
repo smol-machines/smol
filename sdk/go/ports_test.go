@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"sync"
 	"testing"
+	"time"
 )
 
 // portsCloud mocks the control plane's published-port and port-link routes
@@ -134,6 +135,12 @@ func TestCloudPorts(t *testing.T) {
 	}
 	if err := m.RevokePortLinks(ctx); err != nil || !mock.revoked {
 		t.Fatalf("RevokePortLinks err=%v revoked=%v", err, mock.revoked)
+	}
+}
+
+func TestSetSeedDigestTTLRefusesNegative(t *testing.T) {
+	if err := SetSeedDigestTTL(-time.Second); !errors.Is(err, ErrInvalidConfig) {
+		t.Fatalf("negative TTL: err = %v; want ErrInvalidConfig", err)
 	}
 }
 

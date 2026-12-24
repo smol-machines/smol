@@ -2242,6 +2242,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "mighty-sdk"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "mime"
 version = "0.3.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3818,7 +3826,7 @@ dependencies = [
 
 [[package]]
 name = "smolfile"
-version = "1.37.2"
+version = "1.40.12"
 dependencies = [
  "serde",
  "smolvm-protocol",
@@ -3828,7 +3836,7 @@ dependencies = [
 
 [[package]]
 name = "smolvm"
-version = "1.37.2"
+version = "1.40.12"
 dependencies = [
  "anyhow",
  "async-stream",
@@ -3854,6 +3862,7 @@ dependencies = [
  "libloading",
  "metrics",
  "metrics-exporter-prometheus",
+ "mighty-sdk",
  "notify",
  "parking_lot",
  "pkg-config",
@@ -3908,11 +3917,12 @@ dependencies = [
 
 [[package]]
 name = "smolvm-checkpoint"
-version = "1.37.2"
+version = "1.40.12"
 dependencies = [
  "hex",
  "libc",
  "ring",
+ "rustix",
  "serde",
  "serde_json",
  "smolvm-pack",
@@ -3924,7 +3934,7 @@ dependencies = [
 
 [[package]]
 name = "smolvm-credentials"
-version = "1.37.2"
+version = "1.40.12"
 dependencies = [
  "aho-corasick",
  "anyhow",
@@ -3951,7 +3961,7 @@ dependencies = [
 
 [[package]]
 name = "smolvm-cuda"
-version = "1.37.2"
+version = "1.40.12"
 dependencies = [
  "getrandom 0.3.4",
  "libc",
@@ -3960,7 +3970,7 @@ dependencies = [
 
 [[package]]
 name = "smolvm-network"
-version = "1.37.2"
+version = "1.40.12"
 dependencies = [
  "crossbeam-queue",
  "getrandom 0.3.4",
@@ -3977,10 +3987,11 @@ dependencies = [
 
 [[package]]
 name = "smolvm-oci-layer"
-version = "1.37.2"
+version = "1.40.12"
 dependencies = [
  "flate2",
  "libc",
+ "sha2 0.10.9",
  "smolvm-tar",
  "tracing",
  "zstd",
@@ -3988,7 +3999,7 @@ dependencies = [
 
 [[package]]
 name = "smolvm-pack"
-version = "1.37.2"
+version = "1.40.12"
 dependencies = [
  "crc32fast",
  "libc",
@@ -4008,14 +4019,14 @@ dependencies = [
 
 [[package]]
 name = "smolvm-paths"
-version = "1.37.2"
+version = "1.40.12"
 dependencies = [
  "dirs",
 ]
 
 [[package]]
 name = "smolvm-protocol"
-version = "1.37.2"
+version = "1.40.12"
 dependencies = [
  "base64 0.22.1",
  "serde",
@@ -4025,7 +4036,7 @@ dependencies = [
 
 [[package]]
 name = "smolvm-registry"
-version = "1.37.2"
+version = "1.40.12"
 dependencies = [
  "bytes",
  "filetime",

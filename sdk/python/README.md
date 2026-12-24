@@ -431,6 +431,10 @@ connections may need to reconnect. Both methods are awaitable on `AsyncMachine`.
   cancelling the task kills a local `exec` or `exec_stream`.
 - `smol.local_availability()` → `(available, code, reason)`: whether this host
   can run local machines, without booting one.
+- `smol.set_seed_digest_ttl(seconds)` *(local)*: let new machines start from an
+  image already on this host without asking its registry (so also offline), for
+  `seconds` after the registry last resolved it. A moved tag or revoked
+  credential is not noticed until then. Off by default; applies to the process.
 - `machine.read_file(path)` → `bytes` / `machine.write_file(path, data, mode=None)`
 - `machine.ready()` / `machine.ready_at()` / `machine.wait_until_ready(timeout_s=120, interval_s=1)`  *(cloud)*
 - `machine.endpoint(port, path=None)` → `PortEndpoint` / `machine.request(port, path=None, method="GET", data=None)` → `bytes`  *(cloud connect bridge)*

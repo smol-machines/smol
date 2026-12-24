@@ -403,6 +403,20 @@ def local_availability() -> "tuple[bool, Optional[str], Optional[str]]":
     return (False, code or "HYPERVISOR_UNAVAILABLE", reason or "this host cannot run local machines")
 
 
+def set_seed_digest_ttl(seconds: int) -> None:
+    """Let new local machines start from an image already on this host without
+    asking its registry, for ``seconds`` after the registry last resolved it.
+
+    Without it every machine's first start asks, and fails if the registry
+    cannot be reached. Within the window a moved tag or a revoked credential is
+    not noticed. Applies to this process; 0 (the default) turns it off. Set it
+    before the start that first fetches the image, which is what records it.
+    """
+    if isinstance(seconds, bool) or not isinstance(seconds, int) or not 0 <= seconds <= 0xFFFFFFFF:
+        raise InvalidConfigError(f"the seed digest TTL must be a whole number of seconds, got {seconds!r}")
+    _load_native().Machine.set_seed_digest_ttl(seconds)
+
+
 def _validate_exec_options(opts: Optional[ExecOptions]) -> None:
     """Refuse options no target could honor, before anything runs."""
     if opts is None:
