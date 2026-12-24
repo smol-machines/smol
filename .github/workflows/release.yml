@@ -403,9 +403,9 @@ jobs:
             echo "$name $ver already in the MCP registry, skipping"
             exit 0
           fi
-          ./mcp-publisher login github-oidc
           for _ in $(seq 1 30); do
-            ./mcp-publisher publish && exit 0
+            # Log in on each try: the login may not outlive the whole wait.
+            ./mcp-publisher login github-oidc && ./mcp-publisher publish && exit 0
             sleep 30
           done
           exit 1
