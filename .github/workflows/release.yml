@@ -394,7 +394,8 @@ jobs:
           tar xzf mcp-publisher.tar.gz mcp-publisher
       - name: Publish to the MCP registry
         # Skips a version the registry already lists, like the other publishes.
-        # The registry can 404 a version npm published seconds ago, so retry.
+        # npm can take minutes to serve a version it just accepted, and the
+        # registry refuses it until then, so retry for up to 15 minutes.
         run: |
           name="$(jq -r .name server.json)"
           ver="$(jq -r .version server.json)"
@@ -402,9 +403,9 @@ jobs:
             echo "$name $ver already in the MCP registry, skipping"
             exit 0
           fi
-          ./mcp-publisher login github-oidc
-          for _ in $(seq 1 5); do
-            ./mcp-publisher publish && exit 0
+          for _ in $(seq 1 30); do
+            # Log in on each try: the login may not outlive the whole wait.
+            ./mcp-publisher login github-oidc && ./mcp-publisher publish && exit 0
             sleep 30
           done
           exit 1
