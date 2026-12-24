@@ -13,8 +13,8 @@ enum Action {
     /// Create a persistent volume for use with smol cloud deploy --volume
     Create {
         name: String,
-        /// Capacity in GB
-        #[arg(long, default_value = "20", value_parser = clap::value_parser!(u32).range(1..=1000))]
+        /// Logical capacity in GiB. The default 128 TiB disk uses space as you write.
+        #[arg(long, default_value_t = 128 * 1024, value_parser = clap::value_parser!(u32).range(1..=131072))]
         size: u32,
     },
     /// List machine volumes in this account
@@ -28,6 +28,14 @@ enum Action {
     },
 }
 
+fn capacity(gib: u32) -> String {
+    if gib >= 1024 && gib.is_multiple_of(1024) {
+        format!("{} TiB", gib / 1024)
+    } else {
+        format!("{gib} GiB")
+    }
+}
+
 impl VolumeCmd {
     pub fn run(self) -> Result<()> {
         let api = super::cloud::cloud_api()?;
@@ -35,16 +43,22 @@ impl VolumeCmd {
             Action::Create { name, size } => {
                 let volume = api.create_machine_volume(&name, size)?;
                 println!(
-                    "Created {} ({} GB, {})",
-                    volume.name, volume.size_gb, volume.id
+                    "Created {} ({} capacity, {})",
+                    volume.name,
+                    capacity(volume.size_gb),
+                    volume.id
                 );
             }
             Action::Ls => {
-                println!("NAME\tSIZE\tSTATUS\tDURABILITY\tID");
+                println!("NAME\tCAPACITY\tSTATUS\tDURABILITY\tID");
                 for v in api.machine_volumes()? {
                     println!(
-                        "{}\t{} GB\t{}\t{}\t{}",
-                        v.name, v.size_gb, v.status, v.durability, v.id
+                        "{}\t{}\t{}\t{}\t{}",
+                        v.name,
+                        capacity(v.size_gb),
+                        v.status,
+                        v.durability,
+                        v.id
                     );
                 }
             }
@@ -93,5 +107,31 @@ fn explicit_machine_volume_path() {
         "dev://",
     ] {
         assert!(mount(spec).is_err());
+    }
+}
+
+#[test]
+fn sparse_capacity_is_independent_of_included_storage() {
+    assert_eq!(capacity(131072), "128 TiB");
+    assert_eq!(capacity(1025), "1025 GiB");
+    use clap::Parser;
+    #[derive(Parser)]
+    struct Args {
+        #[command(flatten)]
+        volume: VolumeCmd,
+    }
+
+    for (size, expected) in [(None, 131072), (Some("20"), 20), (Some("2048"), 2048)] {
+        let mut argv = vec!["volume", "create", "work"];
+        if let Some(size) = size {
+            argv.extend(["--size", size]);
+        }
+        let Action::Create { size, .. } = Args::try_parse_from(argv).unwrap().volume.command else {
+            panic!("expected volume create");
+        };
+        assert_eq!(size, expected);
+    }
+    for size in ["0", "131073"] {
+        assert!(Args::try_parse_from(["volume", "create", "work", "--size", size]).is_err());
     }
 }
