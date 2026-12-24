@@ -57,6 +57,11 @@ is the same runtime the npm and PyPI packages ship.
 `smol.CheckLocal()` reports whether this host can run local machines, and the
 error code a local `Create` would fail with if not, without booting one.
 
+`smol.SetSeedDigestTTL(time.Hour)` lets new local machines start from an image
+already on this host without asking its registry, so also offline, for that long
+after the registry last resolved it. A moved tag or revoked credential is not
+noticed until then. It is off by default and applies to the process.
+
 The VM itself never runs inside your process. The engine launches each machine
 in a separate `smol-vmm` helper, confined by seccomp and Landlock on Linux.
 

@@ -402,6 +402,11 @@ export declare class NapiMachine {
   updateCredentialValues(values: Record<string, string>): Promise<void>
   /** Export a stored checkpoint directory as one portable checkpoint file. */
   static exportCheckpoint(source: string, output: string): number
+  /**
+   * Trust an image digest resolved at most `seconds` ago instead of asking the
+   * registry on every first start; 0 turns it off. Applies to this process.
+   */
+  static setSeedDigestTtl(seconds: number): void
   /** Remove objects that no retained checkpoint in a local store references. */
   static pruneCheckpointStore(store: string): number
   /** Get the machine name. */

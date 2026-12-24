@@ -25,7 +25,7 @@ from .device_handoff import (
     publish_device_adapter,
 )
 from .machine import CacheDisk, Episode, Job, Machine
-from .transport import ExecStream, local_availability
+from .transport import ExecStream, local_availability, set_seed_digest_ttl
 from .rollout import RolloutClient, RolloutError, adapter_sha256
 from .types import (
     CacheDiskInfo,
@@ -85,6 +85,7 @@ __all__ = [
     "ExecResult",
     "ExecStream",
     "local_availability",
+    "set_seed_digest_ttl",
     "ImageInfo",
     "MachineUsageReport",
     "ShareLink",

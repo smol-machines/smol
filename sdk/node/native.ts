@@ -209,6 +209,7 @@ export interface NapiMachineCtor {
   restoreCheckpoint(name: string, artifact: string, keepIdentity?: boolean): NapiMachine;
   exportCheckpoint(source: string, output: string): number;
   pruneCheckpointStore(store: string): number;
+  setSeedDigestTtl(seconds: number): void;
   checkHost(): NativeHostAvailability;
 }
 

@@ -355,6 +355,21 @@ def test_local_availability_passes_the_engine_verdict_through():
         assert transport_module.local_availability() == (True, None, None)
 
 
+def test_seed_digest_ttl_reaches_the_engine_and_refuses_bad_values():
+    seen = []
+    native = SimpleNamespace(Machine=SimpleNamespace(set_seed_digest_ttl=seen.append))
+    with mock.patch.object(transport_module, "_load_native", return_value=native):
+        transport_module.set_seed_digest_ttl(300)
+        transport_module.set_seed_digest_ttl(0)
+        for bad in (-1, 1.5, True, "300", 2**32):
+            try:
+                transport_module.set_seed_digest_ttl(bad)
+            except transport_module.InvalidConfigError:
+                continue
+            raise AssertionError(f"accepted {bad!r}")
+    assert seen == [300, 0], seen
+
+
 def main() -> int:
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     server.daemon_threads = True
