@@ -397,6 +397,20 @@ impl Client {
         )
     }
 
+    /// Make a volume larger. Machines have the new size from their next start.
+    pub fn resize_machine_volume(
+        &self,
+        id: &str,
+        size_gb: u32,
+    ) -> Result<crate::types::MachineVolume> {
+        self.json(
+            reqwest::Method::PATCH,
+            &format!("/v1/volumes/{}", encode_path(id)),
+            Body::Json(serde_json::json!({ "sizeGb": size_gb })),
+            REQUEST_TIMEOUT,
+        )
+    }
+
     /// Delete by immutable volume ID so a reused name cannot target another volume.
     pub fn delete_machine_volume(&self, id: &str) -> Result<()> {
         self.empty(
@@ -2561,6 +2575,7 @@ mod tests {
             &[
                 "POST /v1/volumes",
                 "GET /v1/volumes",
+                "PATCH /v1/volumes/vol-1",
                 "DELETE /v1/volumes/vol-1",
             ],
             vec![
@@ -2570,6 +2585,11 @@ mod tests {
                     r#"{"id":"vol-1","name":"work","status":"available","sizeGb":20,"durability":"durable"}"#,
                 ),
                 ("200 OK", "", "[]"),
+                (
+                    "200 OK",
+                    "",
+                    r#"{"id":"vol-1","name":"work","status":"available","sizeGb":131072,"durability":"durable"}"#,
+                ),
                 ("204 No Content", "", ""),
             ],
         );
@@ -2577,8 +2597,10 @@ mod tests {
         let v = client.create_machine_volume("work", 20).unwrap();
         assert_eq!(v.size_gb, 20);
         assert!(client.machine_volumes().unwrap().is_empty());
+        let resized = client.resize_machine_volume(&v.id, 131_072).unwrap();
+        assert_eq!(resized.size_gb, 131_072);
         client.delete_machine_volume(&v.id).unwrap();
-        assert_eq!(seen.load(std::sync::atomic::Ordering::SeqCst), 3);
+        assert_eq!(seen.load(std::sync::atomic::Ordering::SeqCst), 4);
     }
 
     #[test]

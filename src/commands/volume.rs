@@ -2,6 +2,9 @@
 use anyhow::{bail, Result};
 use clap::{Args, Subcommand};
 
+/// The largest volume the cloud makes, in GB: 128 TiB.
+const MAX_GB: i64 = 128 * 1024;
+
 #[derive(Args)]
 pub struct VolumeCmd {
     #[command(subcommand)]
@@ -13,8 +16,18 @@ enum Action {
     /// Create a persistent volume for use with smol cloud deploy --volume
     Create {
         name: String,
-        /// Capacity in GB
-        #[arg(long, default_value = "20", value_parser = clap::value_parser!(u32).range(1..=1000))]
+        /// Capacity in GB, up to 131072 (128 TiB). You pay for what is stored,
+        /// and can make it larger later
+        #[arg(long, default_value = "20", value_parser = clap::value_parser!(u32).range(1..=MAX_GB))]
+        size: u32,
+    },
+    /// Make a volume larger. A machine that mounts it has the new size the next
+    /// time it starts
+    Resize {
+        /// Name or ID from smol volume ls
+        volume: String,
+        /// New capacity in GB. A volume cannot be made smaller
+        #[arg(long, value_parser = clap::value_parser!(u32).range(1..=MAX_GB))]
         size: u32,
     },
     /// List machine volumes in this account
@@ -46,6 +59,20 @@ impl VolumeCmd {
                         "{}\t{} GB\t{}\t{}\t{}",
                         v.name, v.size_gb, v.status, v.durability, v.id
                     );
+                }
+            }
+            Action::Resize { volume, size } => {
+                let found = api
+                    .machine_volumes()?
+                    .into_iter()
+                    .find(|v| v.id == volume || v.name == volume);
+                let Some(found) = found else {
+                    bail!("No volume named '{volume}'. See smol volume ls");
+                };
+                let resized = api.resize_machine_volume(&found.id, size)?;
+                println!("{} is now {} GB", resized.name, resized.size_gb);
+                if found.status != "available" {
+                    println!("The machine using it has the new size after a restart");
                 }
             }
             Action::Rm { id, yes } => {

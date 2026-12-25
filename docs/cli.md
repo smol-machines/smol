@@ -159,6 +159,14 @@ smol cloud deploy registry.smolmachines.com/library/alpine:latest --volume work:
 smol volume ls
 ```
 
+A volume holds up to 128 TiB, and you pay for what is stored in it rather than
+for its capacity. Make one larger at any time; its machine has the space the
+next time it starts. A volume cannot be made smaller.
+
+```sh
+smol volume resize work --size 500
+```
+
 Only files under the mount persist in the volume. Use `--volume work:/`
 instead when creating a machine whose entire disk should persist.
 Delete the machine and wait for the volume to become available to reuse it.
