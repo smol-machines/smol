@@ -162,6 +162,9 @@ fn run_control(
         return Err(failure("Unknown mount action."));
     }
     let mut command = helper(bundled)?;
+    // Saving edits outlives a Ctrl-C meant for the command that asked for it.
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
     if summary {
         command.env("MIGHTY_STATUS_FORMAT", "smol");
     }

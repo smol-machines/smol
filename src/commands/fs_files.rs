@@ -170,7 +170,7 @@ fn with_mount<T: Send>(
         scope.spawn(move || {
             let result = work(dir);
             // Publishes what was copied. Also after an error, so the mount never stays.
-            let closed = filesystem::control("unmount", dir);
+            let closed = close(dir);
             let _ = done.send(match (result, closed) {
                 (Err(e), _) => Err(e),
                 (Ok(_), Err(e)) => Err(anyhow!(e).context(format!(
@@ -199,6 +199,34 @@ fn with_mount<T: Send>(
         );
     }
     result.map(Some)
+}
+
+/// Upload what is left and unmount. The mount answers within two minutes, which
+/// a slow connection can exceed, so ask again for as long as bytes are moving.
+fn close(dir: &Path) -> smol_cloud::Result<String> {
+    let left = || -> Option<u64> {
+        let status = filesystem::control("status", dir).ok()?;
+        let field = |name| status.split_whitespace().find_map(|f| f.strip_prefix(name));
+        field("dirty_bytes=")?.parse().ok()
+    };
+    let mut before = left();
+    let waiting = io::stderr().is_terminal() && before.is_some_and(|b| b > 32 << 20);
+    if waiting {
+        let left = format_bytes(before.unwrap_or_default());
+        eprint!("Uploading the last {left}...");
+    }
+    let result = loop {
+        let result = filesystem::control("unmount", dir);
+        let now = left();
+        if result.is_ok() || now.is_none() || now >= before {
+            break result;
+        }
+        before = now;
+    };
+    if waiting {
+        eprint!("\r{:40}\r", "");
+    }
+    result
 }
 
 /// macOS tags what a program creates, and on a mount the tag becomes a file of
