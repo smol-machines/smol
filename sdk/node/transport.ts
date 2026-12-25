@@ -1098,13 +1098,16 @@ interface CloudConn {
 
 /** A cloud connection carrying the caller's transport hooks. */
 function cloudConnOf(conn: ConnectOptions, baseUrl: string, apiKey: string): CloudConn {
-  return {
+  const cloud: CloudConn = {
     baseUrl,
     apiKey,
     ...(conn.fetch ? { fetch: conn.fetch } : {}),
     ...(conn.readResponseBytes ? { readResponseBytes: conn.readResponseBytes } : {}),
     ...(conn.maxRetries !== undefined ? { maxRetries: conn.maxRetries } : {}),
   };
+  // Not enumerable, so logging or JSON.stringify of a Machine never prints the key.
+  Object.defineProperty(cloud, "apiKey", { enumerable: false });
+  return cloud;
 }
 
 const DEFAULT_CLOUD_URL = "https://api.smolmachines.com";

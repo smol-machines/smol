@@ -9,6 +9,7 @@
 
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
+import { inspect } from "node:util";
 import { CacheDisk, Machine, NotSupportedError, SmolError } from "../index";
 
 let passed = 0;
@@ -590,6 +591,10 @@ async function main(): Promise<void> {
     "sent Bearer auth",
     seen.auth === "Bearer smk_test123",
     String(seen.auth),
+  );
+  check(
+    "the API key never shows when the machine is logged or serialized",
+    !inspect(m, { depth: null }).includes("smk_test123") && !JSON.stringify(m).includes("smk_test123"),
   );
   check("state() over REST", (await m.state()) === "started");
   // Readiness: the machine can be `started` yet report `ready` separately — the
