@@ -187,6 +187,12 @@ fn run_control(
         if matches!(action, "reload" | "commit") && !message.is_empty() {
             return Err(failure(message));
         }
+        if message.contains("another handoff is in progress") {
+            return Err(failure(
+                "This filesystem is still being written somewhere else. A cloud machine keeps \
+                 writing until it stops: stop it, then run this again.",
+            ));
+        }
         return Err(failure(
             "Check the mount path and connection. Pending writes may still need a flush.",
         ));
