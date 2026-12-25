@@ -3808,7 +3808,7 @@ checksum = "67b1b7a3b5fe4f1376887184045fcf45c69e92af734b7aaddc05fb777b6fbd03"
 
 [[package]]
 name = "smol-cli"
-version = "1.45.7"
+version = "1.45.9"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -3838,11 +3838,12 @@ dependencies = [
  "toml",
  "tracing",
  "tracing-subscriber",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
 name = "smol-cloud"
-version = "1.45.7"
+version = "1.45.9"
 dependencies = [
  "base64 0.22.1",
  "futures-util",
@@ -3866,7 +3867,7 @@ dependencies = [
 
 [[package]]
 name = "smolmachines"
-version = "1.45.7"
+version = "1.45.9"
 dependencies = [
  "flate2",
  "futures-util",

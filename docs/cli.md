@@ -161,8 +161,9 @@ smol fs mount project ~/project          # open it as a folder
 smol cloud deploy library/python:3.12 --name agent --fs project:/work
 ```
 
-One computer or machine writes at a time; add `:ro` to `--fs`, or `--read-only` to
-`mount`, to read from any number of them.
+Any number of computers and machines can use it at the same time, on macOS, Linux and
+Windows. Each one sees what the others write a few seconds later. Add `:ro` to `--fs`,
+or `--read-only` to `mount`, where files should only be read.
 
 ## Cloud filesystems
 
@@ -195,8 +196,7 @@ smol fs get project ./copy
 smol fs rm project:/docs/notes.md
 ```
 
-`put` and `rm` stop with a message if the filesystem is open for writing
-somewhere else, so they never interrupt a running machine.
+They work while the filesystem is open elsewhere, and the files they copy appear there.
 
 To give a cloud machine the same files, name the filesystem and a path when you
 create it:
@@ -206,14 +206,10 @@ smol cloud deploy library/python:3.12 --name agent --fs project:/work
 smol cloud deploy library/python:3.12 --name viewer --fs project:/work:ro
 ```
 
-The files are there before the machine's command starts. If a computer has the
-filesystem open for writing, it hands over first. What the machine writes is
-published every few seconds and when it stops, and other computers read it
-meanwhile. The machine keeps writing until you stop it, so mounting the
-filesystem on your laptop never interrupts its work. After it stops, run
-`smol fs take PATH` to write on your laptop again. One machine writes at a time;
-add `:ro` to read from any number of them. A machine with a filesystem mounted
-has open network access and cannot be branched or paused.
+The files are there before the machine's command starts. Mount the same filesystem in as
+many machines as you like. What one writes, the others and your computers see a few
+seconds later. When a machine stops, it publishes its last edits first. A machine with a
+filesystem mounted has open network access and cannot be branched or paused.
 
 Work in the folder as usual. Files load on demand and edits upload in the
 background. Browse and download published files under **Filesystems** in Smol
@@ -226,51 +222,47 @@ smol fs flush "$HOME/project"
 smol fs unmount "$HOME/project"
 ```
 
-`smol fs rm NAME --yes` permanently deletes a filesystem and its data. Unmount
-every writer first, or add `--force`: a writer that is still attached then
-fails its next publish.
+`smol fs rm NAME --yes` permanently deletes a filesystem and its data. Stop the machines
+that use it and unmount it first. `--force` deletes it anyway, and edits that have not
+been sent are lost.
 
 Use a filesystem name to mount and the local directory to check status, flush
 or unmount. The default 20 GiB cache target applies to clean data. Adjust it
 with `--cache-size` on mount. Leave room for edits and metadata. A larger cache
 does not guarantee offline access. Flush before disconnecting and keep local
-state until edits have synced.
-
-Mounting on another machine requests write access. The previous writer
-publishes pending changes and becomes a reader. Check `smol fs status PATH`
-before editing. Use `smol fs take PATH` to request ownership again. To follow
-updates without taking ownership, mount with `--read-only`. Explicit readers
-must remount to switch modes. Windows requires ProjFS and a local NTFS folder.
+state until edits have synced. Windows requires ProjFS and a local NTFS folder.
 Use `--foreground` when running under a service manager.
 
-### Shared filesystems
+### Writing from several places
 
-For accounts with shared filesystems enabled, Linux and macOS writers can work in
-parallel. Shared names are separate from ordinary filesystems.
+Edits are sent by themselves, about a second after a burst of them ends, and show up in
+the other mounts a few seconds later. A program that never stops writing is sent every
+five seconds.
 
-```bash
-smol fs create builds --shared       # once per account
-smol fs ls --shared
-smol fs mount builds ./work --shared # on each host
-smol fs commit ./work                # publish now
-smol fs snapshot builds              # pin the published revision and print its ID
-smol fs reload ./work                # after closing files on the receiving host
-smol fs unmount ./work
-```
+- `smol fs flush PATH` sends everything now. When it returns, the others can fetch it.
+- `smol fs reload PATH` also brings in everything the others have sent.
 
-Each writer sees a private view and attempts to publish every five seconds.
-On macOS, leave the mount directory and close open files before reload.
-Use separate directories for independent outputs. A conflicting edit keeps
-the entire commit private. Close files and run
-`smol fs reload ./work --keep-private` to save the rejected snapshot
-and refresh the mount. Use the returned hash with
-`smol fs checkout builds HASH ./recovered` to export the file contents
-into a new directory. This export omits ownership, directory modes and extended attributes.
+If the same file changes in two places before they have synced, both versions are kept.
+The first one keeps the name. The other is saved beside it, for example as
+`notes.conflict-1a2b3c.txt`. File locks work within one computer or machine, not between
+them, so let one of them at a time use a database file.
+
+### One writer at a time
+
+`smol fs create NAME --single-writer` makes a filesystem that one computer or machine
+writes at a time. `smol fs ls` shows which kind each one is, and it cannot be changed
+later. Filesystems made with smol 1.45.7 or earlier are of this kind.
+
+Mounting on another computer requests write access. The previous writer publishes its
+changes and becomes a reader. Check `smol fs status PATH` before editing, and use
+`smol fs take PATH` to request ownership again. A cloud machine keeps writing until it
+stops. `put` and `rm` stop with a message while someone else is writing. Mounts with
+`--read-only` follow along and must be mounted again to write.
 
 ### Replicated writes
 
 On Linux and macOS, add `--replica store` on the first mount of a new
-filesystem to synchronously replicate edits. This adds network latency.
+`--single-writer` filesystem to synchronously replicate edits. This adds network latency.
 Use the same flag on every mount. Only one writer can
 attach, so unmount before moving machines. If the writer crashed, confirm
 it has stopped and retry with both `--replica store` and `--recover-replica`.
