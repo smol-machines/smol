@@ -50,8 +50,9 @@ enum Action {
     Mount {
         name: String,
         directory: PathBuf,
-        /// Local cache target for clean files. Cached files can be evicted.
-        #[arg(long, default_value = "20GiB")]
+        /// Local cache target for clean files, such as 20GiB. Cached files can
+        /// be evicted. `auto` follows the free disk space while mounted.
+        #[arg(long, default_value = "auto")]
         cache_size: String,
         /// Publish independent changes from parallel Linux and macOS writers
         #[arg(long, conflicts_with_all = ["read_only", "replica", "recover_replica"])]
