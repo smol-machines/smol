@@ -70,6 +70,9 @@ jobs:
   build-agent:
     name: agent · ${{ matrix.arch }}
     runs-on: ubuntu-latest
+    # The engine's rust-toolchain.toml asks for stable and would win over the pin below.
+    env:
+      RUSTUP_TOOLCHAIN: 1.100.1
     strategy:
       fail-fast: false
       matrix:
