@@ -348,6 +348,22 @@ fn start(
         (Err(e), None) => Err(e.into()),
     }
 }
+/// Whoever reads this command's output waits for every holder of it. The mount
+/// outlives the command, so it must not hold any.
+#[cfg(windows)]
+fn keep_own_output() {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Foundation::{SetHandleInformation, HANDLE_FLAG_INHERIT};
+    for handle in [
+        std::io::stdin().as_raw_handle(),
+        std::io::stdout().as_raw_handle(),
+        std::io::stderr().as_raw_handle(),
+    ] {
+        // SAFETY: these are this process's own, and stay open.
+        unsafe { SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0) };
+    }
+}
+
 fn detach(
     name: &str,
     dir: &Path,
@@ -383,6 +399,7 @@ fn detach(
     {
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x08000000);
+        keep_own_output();
     }
     let mut child = cmd.spawn().context("Starting the filesystem supervisor")?;
     let mut line = String::new();
