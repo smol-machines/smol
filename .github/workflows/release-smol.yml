@@ -87,7 +87,7 @@ jobs:
           fi
           grep -E 'smolvm.*path' Cargo.toml
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.100.1
         with:
           targets: ${{ matrix.target }}
 
@@ -187,7 +187,7 @@ jobs:
             echo "::error::a path dep was not repointed at __engine__"; exit 1
           fi
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.100.1
         with:
           targets: x86_64-pc-windows-gnu
 
