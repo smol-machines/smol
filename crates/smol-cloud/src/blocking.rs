@@ -309,58 +309,19 @@ impl Client {
         )
     }
 
-    /// The account's shared filesystems.
-    pub fn shared_volumes(&self) -> Result<Vec<crate::filesystem::FilesystemVolume>> {
-        Ok(self
-            .filesystem_volumes()?
-            .into_iter()
-            .filter(|volume| volume.shared)
-            .collect())
-    }
-
-    /// Register a shared filesystem: several writers, each committing from its own branch.
-    pub fn create_shared_volume(&self, name: &str) -> Result<()> {
-        crate::filesystem::validate_shared(name)?;
-        self.send(
-            reqwest::Method::POST,
-            "/v1/filesystems",
-            Body::Json(serde_json::json!({"name":name,"shared":true})),
-            REQUEST_TIMEOUT,
-        )?;
-        Ok(())
-    }
-
-    /// Relay a mount's request. Shared and single-writer filesystems use the same
-    /// routes; the filesystem's own mode decides how the Cloud answers.
+    /// Relay a mount's request. The filesystem itself decides how many can write
+    /// to it, and the Cloud answers accordingly.
     pub fn mount_message(
         &self,
         name: &str,
         mode: crate::filesystem::MountMode,
         message: Option<serde_json::Value>,
     ) -> Result<serde_json::Value> {
-        use crate::filesystem::MountMode;
-        if mode == MountMode::Shared {
-            crate::filesystem::validate_shared(name)?;
-        }
-        self.filesystem_message(name, mode == MountMode::Reader, message)
-    }
-
-    /// Pin the published revision. No local mount or payload transfer is required.
-    pub fn shared_snapshot(&self, name: &str) -> Result<String> {
-        use crate::filesystem::MountMode;
-        let grant = self.mount_message(name, MountMode::Shared, None)?;
-        let result = self.mount_message(
+        self.filesystem_message(
             name,
-            MountMode::Shared,
-            Some(serde_json::json!({
-                "bucket":grant["bucket"],"prefix":grant["prefix"],"request":{"action":"snapshot"}
-            })),
-        )?;
-        result["snapshot"]
-            .as_str()
-            .filter(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
-            .map(str::to_owned)
-            .ok_or_else(|| crate::Error::new(crate::ErrorKind::Other, "Invalid snapshot reply."))
+            mode == crate::filesystem::MountMode::Reader,
+            message,
+        )
     }
 
     /// List the active account's filesystem volumes.
@@ -425,10 +386,11 @@ impl Client {
         Ok(())
     }
 
-    /// Register an empty filesystem volume.
-    pub fn create_filesystem_volume(&self, name: &str) -> Result<()> {
+    /// Register an empty filesystem. With `shared`, any number of computers and
+    /// machines can write to it at once. That cannot be changed later.
+    pub fn create_filesystem_volume(&self, name: &str, shared: bool) -> Result<()> {
         crate::filesystem::validate(name)?;
-        let mut body = serde_json::json!({"name":name});
+        let mut body = serde_json::json!({"name":name,"shared":shared});
         if let Some(region) = placement::preferred(self.credentials.base_url()) {
             body["preferredRegion"] = region.into();
         }
@@ -461,7 +423,7 @@ impl Client {
         crate::filesystem::validate(name)?;
         let (path, body) = match message {
             None => (
-                format!("/v1/filesystems/{name}/access?protocol=2&reader={reader}"),
+                format!("/v1/filesystems/{name}/access?protocol=3&reader={reader}"),
                 Body::None,
             ),
             Some(message) => (
@@ -2491,44 +2453,6 @@ mod tests {
     }
 
     #[test]
-    fn shared_volume_routes() {
-        use crate::filesystem::MountMode;
-        let (url, seen) = scripted_routes(
-            &[
-                "POST /v1/filesystems",
-                "GET /v1/filesystems",
-                "POST /v1/filesystems/dev/access?protocol=2&reader=false",
-                "POST /v1/filesystems/dev/session",
-            ],
-            vec![
-                ("201 Created", "", ""),
-                (
-                    "200 OK",
-                    "",
-                    r#"[{"name":"dev","storedBytes":1,"shared":true},{"name":"solo","storedBytes":1,"shared":false}]"#,
-                ),
-                ("200 OK", "", r#"{"bucket":"bucket","prefix":"a/"}"#),
-                (
-                    "200 OK",
-                    "",
-                    r#"{"snapshot":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}"#,
-                ),
-            ],
-        );
-        let client = Client::new(Credentials::new(url, "test")).unwrap();
-        assert!(client.create_shared_volume(&"x".repeat(58)).is_err());
-        assert!(client
-            .mount_message(&"x".repeat(58), MountMode::Shared, None)
-            .is_err());
-        client.create_shared_volume("dev").unwrap();
-        let shared = client.shared_volumes().unwrap();
-        assert_eq!(shared.len(), 1);
-        assert_eq!(shared[0].name, "dev");
-        assert_eq!(client.shared_snapshot("dev").unwrap(), "a".repeat(64));
-        assert_eq!(seen.load(std::sync::atomic::Ordering::SeqCst), 4);
-    }
-
-    #[test]
     fn filesystem_delete_is_sent_once() {
         let (url, seen) = scripted_routes(
             &[
@@ -2587,7 +2511,7 @@ mod tests {
             &[
                 "POST /v1/filesystems",
                 "GET /v1/filesystems",
-                "POST /v1/filesystems/dev/access?protocol=2&reader=true",
+                "POST /v1/filesystems/dev/access?protocol=3&reader=true",
                 "POST /v1/filesystems/dev/session",
             ],
             vec![
@@ -2605,7 +2529,7 @@ mod tests {
         assert!(client
             .mount_message("../dev", crate::filesystem::MountMode::Reader, None)
             .is_err());
-        client.create_filesystem_volume("dev").unwrap();
+        client.create_filesystem_volume("dev", true).unwrap();
         let items = client.filesystem_volumes().unwrap();
         assert_eq!(items[0].stored_bytes, 42);
         client

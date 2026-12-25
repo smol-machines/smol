@@ -468,7 +468,7 @@ pub fn put(cloud: &Client, from: &Path, to: &Target) -> Result<()> {
         .canonicalize()
         .with_context(|| from.display().to_string())?;
     let started = Instant::now();
-    match cloud.create_filesystem_volume(&to.name) {
+    match cloud.create_filesystem_volume(&to.name, true) {
         Ok(()) => println!("Created {}", to.name),
         Err(e) if e.kind() == ErrorKind::Conflict => {}
         Err(e) => return Err(e.into()),

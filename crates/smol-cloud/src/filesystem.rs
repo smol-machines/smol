@@ -18,7 +18,7 @@ pub struct FilesystemVolume {
     pub name: String,
     /// Stored object bytes across all versions.
     pub stored_bytes: u64,
-    /// Several writers commit to it, each from its own branch.
+    /// Any number of computers and machines can write to it at once.
     pub shared: bool,
 }
 
@@ -39,16 +39,6 @@ pub fn validate(name: &str) -> Result<()> {
             "Use 1 to 64 lowercase letters, numbers, hyphens or underscores.",
         ))
     }
-}
-
-pub(crate) fn validate_shared(name: &str) -> Result<()> {
-    validate(name)?;
-    if name.len() > 57 {
-        return Err(failure(
-            "Shared filesystem names allow up to 57 characters.",
-        ));
-    }
-    Ok(())
 }
 
 const RUNTIME_ARG: &str = "_volume-runtime";
@@ -135,30 +125,21 @@ pub fn control(action: &str, directory: &Path) -> Result<String> {
 
 /// Use a packaged provider when supplied, without searching PATH or the environment.
 pub fn control_with(bundled: Option<&Path>, action: &str, directory: &Path) -> Result<String> {
-    run_control(bundled, action, directory, false, false)
-}
-
-/// Save a rejected private snapshot before refreshing a shared mount.
-pub fn reload(directory: &Path, keep_private: bool) -> Result<String> {
-    run_control(None, "reload", directory, keep_private, false)
+    run_control(bundled, action, directory, false)
 }
 
 /// Ask the provider for terminal guidance. Older providers return raw fields.
 pub fn status_summary(directory: &Path) -> Result<String> {
-    run_control(None, "status", directory, false, true)
+    run_control(None, "status", directory, true)
 }
 
 fn run_control(
     bundled: Option<&Path>,
     action: &str,
     directory: &Path,
-    keep_private: bool,
     summary: bool,
 ) -> Result<String> {
-    if !matches!(
-        action,
-        "status" | "flush" | "unmount" | "take" | "commit" | "reload"
-    ) {
+    if !matches!(action, "status" | "flush" | "unmount" | "take" | "reload") {
         return Err(failure("Unknown mount action."));
     }
     let mut command = helper(bundled)?;
@@ -171,20 +152,13 @@ fn run_control(
     let output = command
         .args(["managed-control", action])
         .arg(directory)
-        .args(keep_private.then_some("--keep-private"))
         .stdin(Stdio::null())
         .output()
         .map_err(|_| failure("Could not start Mighty."))?;
     if !output.status.success() {
         let message = String::from_utf8_lossy(&output.stderr);
         let message = message.trim().trim_start_matches("Error: ");
-        if message.contains("shared conflict at ") {
-            return Err(failure(&message.replace(
-                "run mighty reload DIRECTORY",
-                "run smol fs reload DIRECTORY",
-            )));
-        }
-        if matches!(action, "reload" | "commit") && !message.is_empty() {
+        if action == "reload" && !message.is_empty() {
             return Err(failure(message));
         }
         if message.contains("another handoff is in progress") {
@@ -203,9 +177,7 @@ fn run_control(
 /// Access and durability policy for a coordinated volume.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum MountMode {
-    /// Independent Linux and macOS writers publishing to a shared revision.
-    Shared,
-    /// Request ownership and publish in the background.
+    /// Write, alongside others or as the only writer: the filesystem decides.
     Writer,
     /// Follow published snapshots without requesting ownership.
     Reader,
@@ -219,10 +191,6 @@ impl MountMode {
     /// The flags `mighty-client managed-mount` takes for this mode.
     fn flags(self) -> Result<&'static [&'static str]> {
         match self {
-            Self::Shared if cfg!(any(target_os = "linux", target_os = "macos")) => {
-                Ok(&["--shared"])
-            }
-            Self::Shared => Err(failure("Shared filesystems require Linux FUSE or macOS.")),
             Self::Reader => Ok(&["--reader"]),
             Self::Writer => Ok(&[]),
             #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -314,9 +282,6 @@ impl Mount {
         mode: MountMode,
         broker: impl FnMut(Option<Value>) -> Option<Value>,
     ) -> Result<Self> {
-        if mode == MountMode::Shared {
-            validate_shared(name)?;
-        }
         Self::spawn(
             bundled,
             name,
@@ -327,38 +292,6 @@ impl Mount {
             broker,
         )
     }
-    /// Export a pinned shared snapshot, renewing scoped access until completion.
-    pub fn checkout_shared(
-        name: &str,
-        path: &Path,
-        snapshot: &str,
-        mut renew: impl FnMut() -> Option<Value>,
-    ) -> Result<()> {
-        validate_shared(name)?;
-        MountMode::Shared.flags()?;
-        if snapshot.len() != 64 || !snapshot.bytes().all(|c| c.is_ascii_hexdigit()) {
-            return Err(failure("Expected a saved snapshot hash."));
-        }
-        let mut broker = |msg: Option<Value>| if msg.is_none() { renew() } else { None };
-        let mut job = Self::spawn(
-            None,
-            name,
-            path,
-            snapshot,
-            "managed-checkout",
-            &[],
-            &mut broker,
-        )?;
-        while job.service(&mut broker).map_err(|_| {
-            failure(
-                "Shared checkout failed. Check the saved hash, account and destination directory.",
-            )
-        })? {
-            std::thread::sleep(Duration::from_millis(100));
-        }
-        Ok(())
-    }
-
     fn spawn(
         bundled: Option<&Path>,
         name: &str,
@@ -609,7 +542,6 @@ mod tests {
         assert_eq!(MountMode::Writer.flags().unwrap(), &[] as &[&str]);
         assert_eq!(MountMode::Reader.flags().unwrap(), &["--reader"]);
         for (mode, expected) in [
-            (MountMode::Shared, &["--shared"][..]),
             (MountMode::Replicated, &["--replica"][..]),
             (
                 MountMode::RecoverReplica,
@@ -649,9 +581,6 @@ echo "${MIGHTY_STATUS_FORMAT:-raw}"
         let bin = Some(provider.as_path());
         let path = Path::new("my work");
         assert_eq!(control_with(bin, "status", path).unwrap(), "raw");
-        assert_eq!(
-            run_control(bin, "status", path, false, true).unwrap(),
-            "smol"
-        );
+        assert_eq!(run_control(bin, "status", path, true).unwrap(), "smol");
     }
 }

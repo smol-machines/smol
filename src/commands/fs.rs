@@ -23,21 +23,15 @@ enum Action {
     /// Create an empty cloud filesystem
     Create {
         name: String,
-        /// Register a shared filesystem for parallel Linux and macOS writers
+        /// Let one computer or machine write at a time, and hand over between them
         #[arg(long)]
-        #[cfg_attr(feature = "linked-volumes", arg(hide = true))]
-        shared: bool,
+        single_writer: bool,
     },
     /// List filesystems, or the files in one
     #[command(alias = "list")]
     Ls {
         /// Show the files in NAME or NAME:/PATH instead
-        #[arg(conflicts_with = "shared")]
         target: Option<Target>,
-        /// List the shared filesystem namespace
-        #[arg(long)]
-        #[cfg_attr(feature = "linked-volumes", arg(hide = true))]
-        shared: bool,
     },
     /// Copy a file or a folder's contents into a filesystem, creating it if needed
     Put {
@@ -71,11 +65,7 @@ enum Action {
         /// Local cache target for clean files. Cached files can be evicted.
         #[arg(long, default_value = "20GiB")]
         cache_size: String,
-        /// Publish independent changes from parallel Linux and macOS writers
-        #[arg(long, conflicts_with_all = ["read_only", "replica", "recover_replica"])]
-        #[cfg_attr(feature = "linked-volumes", arg(hide = true))]
-        shared: bool,
-        /// Follow published changes without requesting ownership
+        /// Follow others' changes without writing
         #[arg(long)]
         read_only: bool,
         /// Replicate writes to cloud storage before acknowledging them (Linux/macOS)
@@ -94,31 +84,12 @@ enum Action {
     },
     /// Show the state of this local mount
     Status { directory: PathBuf },
-    /// Ask the current writer to publish and transfer ownership
+    /// Ask the current writer of a single-writer filesystem to hand over
     Take { directory: PathBuf },
     /// Publish pending edits
     Flush { directory: PathBuf },
-    /// Publish a shared writer's changes now
-    #[cfg_attr(feature = "linked-volumes", command(hide = true))]
-    Commit { directory: PathBuf },
-    /// Pin the latest published shared revision and print its snapshot ID
-    #[cfg_attr(feature = "linked-volumes", command(hide = true))]
-    Snapshot { name: String },
-    /// Export a saved shared snapshot into a new local directory
-    #[cfg_attr(feature = "linked-volumes", command(hide = true))]
-    Checkout {
-        name: String,
-        snapshot: String,
-        directory: PathBuf,
-    },
-    /// Load the latest shared revision after closing files
-    #[cfg_attr(feature = "linked-volumes", command(hide = true))]
-    Reload {
-        directory: PathBuf,
-        /// Preserve a rejected snapshot before switching views
-        #[arg(long)]
-        keep_private: bool,
-    },
+    /// Publish pending edits, then bring in everything others have written
+    Reload { directory: PathBuf },
     /// Publish and detach
     Unmount { directory: PathBuf },
     /// Download files into the local cache so they open at local speed, also offline
@@ -142,13 +113,6 @@ impl FsCmd {
             Action::Mount {
                 replica: Some(_), ..
             } => bail!("Replicated journals require a storage worker. No filesystem was mounted."),
-            Action::Create { shared: true, .. }
-            | Action::Ls { shared: true, .. }
-            | Action::Mount { shared: true, .. }
-            | Action::Snapshot { .. }
-            | Action::Checkout { .. }
-            | Action::Commit { .. }
-            | Action::Reload { .. } => bail!("Shared filesystems are unavailable in this build."),
             _ => {}
         }
         let tenant = self.tenant.as_deref();
@@ -173,34 +137,26 @@ impl FsCmd {
             }
             Action::Ls {
                 target: Some(target),
-                ..
             } => fs_files::ls(&client(tenant)?, &target)?,
-            Action::Create { name, shared } => {
-                let cloud = client(tenant)?;
-                if shared {
-                    cloud.create_shared_volume(&name)?;
-                } else {
-                    cloud.create_filesystem_volume(&name)?;
-                }
+            Action::Create {
+                name,
+                single_writer,
+            } => {
+                client(tenant)?.create_filesystem_volume(&name, !single_writer)?;
                 println!("Created {name}");
             }
-            Action::Ls { shared, .. } => {
-                let cloud = client(tenant)?;
-                let items = if shared {
-                    cloud.shared_volumes()?
-                } else {
-                    cloud.filesystem_volumes()?
-                };
-                println!("NAME\tSTORED BYTES");
+            Action::Ls { target: None } => {
+                let items = client(tenant)?.filesystem_volumes()?;
+                println!("NAME\tSTORED BYTES\tWRITERS");
                 for item in items {
-                    println!("{}\t{}", item.name, item.stored_bytes)
+                    let writers = if item.shared { "many" } else { "one" };
+                    println!("{}\t{}\t{writers}", item.name, item.stored_bytes)
                 }
             }
             Action::Mount {
                 name,
                 directory,
                 cache_size,
-                shared,
                 read_only,
                 replica,
                 recover_replica,
@@ -208,9 +164,7 @@ impl FsCmd {
                 supervisor,
             } => {
                 filesystem::validate(&name)?;
-                let mode = if shared {
-                    MountMode::Shared
-                } else if recover_replica {
+                let mode = if recover_replica {
                     MountMode::RecoverReplica
                 } else if replica.is_some() {
                     MountMode::Replicated
@@ -222,8 +176,9 @@ impl FsCmd {
                 if !foreground {
                     return detach(&name, &directory, &cache_size, tenant, mode);
                 }
-                let mut mount = match start(&name, &directory, &cache_size, tenant, mode) {
-                    Ok(mount) => mount,
+                let started = start(&name, &directory, &cache_size, tenant, mode);
+                let (mut mount, shared) = match started {
+                    Ok(started) => started,
                     Err(e) => {
                         if supervisor {
                             println!("error {e}")
@@ -231,9 +186,11 @@ impl FsCmd {
                         return Err(e);
                     }
                 };
-                if shared {
+                if mode == MountMode::Reader {
+                    println!("Mounted {name} at {}, read-only.", directory.display());
+                } else if shared {
                     println!(
-                        "Mounted {name} at {}. Use smol fs reload to see other writers' commits.",
+                        "Mounted {name} at {}. Changes sync by themselves, both ways.",
                         directory.display()
                     );
                 } else {
@@ -250,24 +207,8 @@ impl FsCmd {
                     std::thread::sleep(Duration::from_millis(100));
                 }
             }
-            Action::Commit { directory } => {
-                println!("{}", filesystem::control("commit", &directory)?)
-            }
-            Action::Reload {
-                directory,
-                keep_private,
-            } => println!("{}", filesystem::reload(&directory, keep_private)?),
-            Action::Snapshot { name } => println!("{}", client(tenant)?.shared_snapshot(&name)?),
-            Action::Checkout {
-                name,
-                snapshot,
-                directory,
-            } => {
-                let cloud = client(tenant)?;
-                Mount::checkout_shared(&name, &directory, &snapshot, || {
-                    cloud.mount_message(&name, MountMode::Shared, None).ok()
-                })?;
-                println!("Exported file contents to {}", directory.display());
+            Action::Reload { directory } => {
+                println!("{}", filesystem::control("reload", &directory)?)
             }
             Action::Status { directory } if std::io::stdout().is_terminal() => {
                 println!("{}", filesystem::status_summary(&directory)?)
@@ -377,22 +318,35 @@ fn client(tenant: Option<&str>) -> Result<smol_cloud::blocking::Client> {
         None => Ok(api),
     }
 }
+/// The mount, and whether others can write to the filesystem at the same time.
 fn start(
     name: &str,
     dir: &Path,
     cache: &str,
     tenant: Option<&str>,
     mode: MountMode,
-) -> Result<Mount> {
+) -> Result<(Mount, bool)> {
     let cloud = client(tenant)?;
-    Ok(Mount::attach_with_mode(
-        None,
-        name,
-        dir,
-        cache,
-        mode,
-        |msg| cloud.mount_message(name, mode, msg).ok(),
-    )?)
+    let mut shared = false;
+    let mut refusal = None;
+    let mount = Mount::attach_with_mode(None, name, dir, cache, mode, |msg| {
+        match cloud.mount_message(name, mode, msg) {
+            Ok(reply) => {
+                shared |= reply["shared"] == true;
+                Some(reply)
+            }
+            Err(e) => {
+                refusal = Some(e);
+                None
+            }
+        }
+    });
+    match (mount, refusal) {
+        (Ok(mount), _) => Ok((mount, shared)),
+        // The service knows why better than the mount it refused.
+        (Err(_), Some(refusal)) => Err(refusal.into()),
+        (Err(e), None) => Err(e.into()),
+    }
 }
 fn detach(
     name: &str,
@@ -416,9 +370,6 @@ fn detach(
     }
     if mode == MountMode::Reader {
         cmd.arg("--read-only");
-    }
-    if mode == MountMode::Shared {
-        cmd.arg("--shared");
     }
     if let Some(id) = tenant {
         cmd.arg("--tenant").arg(id);
@@ -462,6 +413,8 @@ mod tests {
             &["rm", "project:/docs/notes.md"],
             &["rm", "project", "--yes"],
             &["create", "project"],
+            &["create", "project", "--single-writer"],
+            &["reload", "my work"],
             &["mount", "project", "my work"],
             &["status", "my work"],
             &["take", "my work"],
