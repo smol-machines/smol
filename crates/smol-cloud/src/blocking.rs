@@ -317,11 +317,7 @@ impl Client {
         mode: crate::filesystem::MountMode,
         message: Option<serde_json::Value>,
     ) -> Result<serde_json::Value> {
-        self.filesystem_message(
-            name,
-            mode == crate::filesystem::MountMode::Reader,
-            message,
-        )
+        self.filesystem_message(name, mode == crate::filesystem::MountMode::Reader, message)
     }
 
     /// List the active account's filesystem volumes.
