@@ -10,6 +10,16 @@ pub struct DeployCmd {
     /// Attach a persistent volume at a guest path. Use NAME:/ for the machine disk
     #[arg(long, value_name = "NAME:/PATH", value_parser = super::volume::mount)]
     pub volume: Option<serde_json::Value>,
+    /// Mount one of your filesystems at a path in the machine (repeatable).
+    /// The machine writes it until it stops; add `:ro` to only read it.
+    /// Turns on networking.
+    #[arg(
+        long = "fs",
+        value_name = "NAME:/PATH[:ro]",
+        value_parser = filesystem_mount,
+        conflicts_with_all = ["branchable", "allow_cidr", "allow_host"]
+    )]
+    pub filesystems: Vec<serde_json::Value>,
     /// Artifact reference, e.g. `myapp:v1` or
     /// `registry.smolmachines.com/library/alpine:latest`.
     #[arg(value_name = "REFERENCE")]
@@ -110,6 +120,32 @@ pub struct DeployCmd {
     pub command: Option<String>,
 }
 
+/// `NAME:/PATH[:ro]` as the API takes it.
+fn filesystem_mount(spec: &str) -> Result<serde_json::Value, String> {
+    let (rest, readonly) = match spec.strip_suffix(":ro") {
+        Some(rest) => (rest, true),
+        None => (spec, false),
+    };
+    let (name, path) = rest
+        .split_once(':')
+        .filter(|(_, path)| path.len() > 1 && path.starts_with('/'))
+        .ok_or("say where in the machine to mount it, e.g. work:/work")?;
+    smol_cloud::filesystem::validate(name)
+        .map_err(|e| format!("'{name}' is not a filesystem name. {e}"))?;
+    if path[1..]
+        .trim_end_matches('/')
+        .split('/')
+        .any(|part| matches!(part, "" | "." | ".."))
+    {
+        return Err(format!("'{path}' is not a plain absolute path"));
+    }
+    Ok(serde_json::json!({
+        "source": format!("fs://{name}"),
+        "mountPath": path.trim_end_matches('/'),
+        "readonly": readonly,
+    }))
+}
+
 /// Sync-resolved inputs for the push step. Resolved outside the runtime so
 /// the silent-refresh path inside `build_registry_client` is free to run its
 /// own `block_on` without nesting under our outer runtime.
@@ -195,7 +231,7 @@ impl DeployCmd {
         super::common::validate_machine_name(name)?;
         let network = if !self.allow_cidr.is_empty() || !self.allow_host.is_empty() {
             serde_json::json!({"mode": "allowCidrs", "cidrs": self.allow_cidr, "hosts": self.allow_host})
-        } else if self.network {
+        } else if self.network || !self.filesystems.is_empty() {
             serde_json::json!({"mode": "open"})
         } else {
             serde_json::json!({"mode": "blocked"})
@@ -266,6 +302,9 @@ impl DeployCmd {
             "env": env,
             "public": self.public,
         });
+        if !self.filesystems.is_empty() {
+            body["remoteMounts"] = serde_json::json!(self.filesystems);
+        }
         if let Some(mount) = self.volume {
             body["mounts"] = serde_json::json!([mount]);
         }
@@ -480,5 +519,34 @@ mod tests {
             assert_eq!(reference.as_deref(), Some("library/alpine"), "{argv:?}");
         }
         assert!(Cli::try_parse_from(["smol", "--image", "a", "b"]).is_err());
+    }
+
+    #[test]
+    fn a_filesystem_mount_names_a_filesystem_and_an_absolute_path() {
+        let mount = |spec| super::filesystem_mount(spec);
+        assert_eq!(
+            mount("work:/home/me/work/").unwrap(),
+            serde_json::json!({"source": "fs://work", "mountPath": "/home/me/work", "readonly": false})
+        );
+        assert_eq!(mount("work:/w:ro").unwrap()["readonly"], true);
+        for bad in [
+            "work",
+            "work:",
+            "work:/",
+            "work:w",
+            "work:/a/../b",
+            "work:/a//b",
+            "W!:/w",
+            ":/w",
+        ] {
+            assert!(mount(bad).is_err(), "{bad}");
+        }
+        let args = ["smol", "alpine", "--fs", "a:/a", "--fs", "b:/b:ro"];
+        assert_eq!(
+            Cli::try_parse_from(args).unwrap().deploy.filesystems.len(),
+            2
+        );
+        let limited = ["smol", "alpine", "--fs", "a:/a", "--allow-host", "x.com"];
+        assert!(Cli::try_parse_from(limited).is_err());
     }
 }

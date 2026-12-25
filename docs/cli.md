@@ -198,6 +198,23 @@ smol fs rm project:/docs/notes.md
 `put` and `rm` stop with a message if the filesystem is open for writing
 somewhere else, so they never interrupt a running machine.
 
+To give a cloud machine the same files, name the filesystem and a path when you
+create it:
+
+```bash
+smol cloud deploy library/python:3.12 --name agent --fs project:/work
+smol cloud deploy library/python:3.12 --name viewer --fs project:/work:ro
+```
+
+The files are there before the machine's command starts. If a computer has the
+filesystem open for writing, it hands over first. What the machine writes is
+published every few seconds and when it stops, and other computers read it
+meanwhile. The machine keeps writing until you stop it, so mounting the
+filesystem on your laptop never interrupts its work. After it stops, run
+`smol fs take PATH` to write on your laptop again. One machine writes at a time;
+add `:ro` to read from any number of them. A machine with a filesystem mounted
+has open network access and cannot be branched or paused.
+
 Work in the folder as usual. Files load on demand and edits upload in the
 background. Browse and download published files under **Filesystems** in Smol
 Cloud. Machine disks are managed separately.
