@@ -183,12 +183,27 @@ measurements show a clear winner. The service picks the storage location,
 which stays the same when you mount from another device. Custom Cloud
 endpoints skip these measurements.
 
+To copy files without keeping a folder mounted, use `put`, `get`, `ls` and `rm`.
+`put` creates the filesystem if you do not have one with that name.
+
+```bash
+smol fs put ./project project             # the folder's contents
+smol fs put notes.md project:/docs/       # one file
+smol fs ls project:/docs
+smol fs get project:/docs/notes.md
+smol fs get project ./copy
+smol fs rm project:/docs/notes.md
+```
+
+`put` and `rm` stop with a message if the filesystem is open for writing
+somewhere else, so they never interrupt a running machine.
+
 Work in the folder as usual. Files load on demand and edits upload in the
 background. Browse and download published files under **Filesystems** in Smol
 Cloud. Machine disks are managed separately.
 
 ```bash
-smol fs ls
+smol fs ls                          # all your filesystems
 smol fs status "$HOME/project"
 smol fs flush "$HOME/project"
 smol fs unmount "$HOME/project"

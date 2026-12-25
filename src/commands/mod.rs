@@ -15,6 +15,7 @@ pub mod file;
 pub mod fork;
 pub mod fork_batch;
 pub mod fs;
+mod fs_files;
 pub mod volume;
 pub mod images;
 pub mod init;
