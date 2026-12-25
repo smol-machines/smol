@@ -51,9 +51,9 @@ enum Action {
         name: String,
         directory: PathBuf,
         /// Local cache target for clean files, such as 20GiB. Cached files can
-        /// be evicted. By default an eighth of the free disk space, at most 20GiB.
-        #[arg(long)]
-        cache_size: Option<String>,
+        /// be evicted. `auto` follows the free disk space while mounted.
+        #[arg(long, default_value = "auto")]
+        cache_size: String,
         /// Publish independent changes from parallel Linux and macOS writers
         #[arg(long, conflicts_with_all = ["read_only", "replica", "recover_replica"])]
         #[cfg_attr(feature = "linked-volumes", arg(hide = true))]
@@ -169,7 +169,6 @@ impl FsCmd {
                 supervisor,
             } => {
                 filesystem::validate(&name)?;
-                let cache_size = cache_size.unwrap_or_else(default_cache);
                 let mode = if shared {
                     MountMode::Shared
                 } else if recover_replica {
@@ -339,20 +338,6 @@ fn client(tenant: Option<&str>) -> Result<smol_cloud::blocking::Client> {
         None => Ok(api),
     }
 }
-/// The cache target of a mount that names none: a share of what the disk has
-/// free, so that a folder mounted to save space does not fill the disk.
-fn default_cache() -> String {
-    let free = dirs::home_dir().and_then(|home| fs4::available_space(home).ok());
-    format!("{}MiB", cache_from_free(free))
-}
-
-/// In MiB, an eighth of the free bytes above a 1 GiB reserve, as Mighty's own
-/// mounts have it.
-fn cache_from_free(free: Option<u64>) -> u64 {
-    free.map_or(256, |bytes| (bytes >> 20).saturating_sub(1024) / 8)
-        .clamp(2, 20 * 1024)
-}
-
 fn start(
     name: &str,
     dir: &Path,
@@ -424,14 +409,6 @@ fn detach(
 #[cfg(test)]
 mod tests {
     use clap::Parser;
-
-    #[test]
-    fn the_default_cache_leaves_room_on_the_disk() {
-        assert_eq!(super::cache_from_free(Some(15 << 30)), 1792);
-        assert_eq!(super::cache_from_free(Some(512 << 20)), 2);
-        assert_eq!(super::cache_from_free(Some(1 << 40)), 20 * 1024);
-        assert_eq!(super::cache_from_free(None), 256);
-    }
 
     #[test]
     fn filesystem_commands_accept_names_and_local_paths() {
