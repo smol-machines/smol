@@ -176,7 +176,7 @@ impl ExecCmd {
         manager.detach();
 
         // Load the record once: its image (workload mode) and its persisted
-        // secret_refs (injected into every exec, like the engine).
+        // env, secrets and credential placeholders (every exec, like the engine).
         let record = SmolvmDb::open()
             .ok()
             .and_then(|db| db.get_vm(&name).ok().flatten());
@@ -188,15 +188,20 @@ impl ExecCmd {
             .clone()
             .or_else(|| record.as_ref().and_then(|r| r.user.clone()));
 
-        let mut env = smolvm::util::parse_env_list(&self.env);
-        // Machine's stored secrets first, then per-exec --secret-env/--secret-file.
-        if let Some(ref r) = record {
-            env.extend(common::resolve_record_secrets(&r.secret_refs)?);
-        }
+        // The machine's stored env first, then per-exec --secret-env/--secret-file,
+        // then -e, each replacing an earlier value of the same name.
+        let mut env = match record.as_ref() {
+            Some(r) => smolvm::secrets::record_env_with_secrets(r)?,
+            None => Vec::new(),
+        };
         env.extend(common::resolve_cli_secrets(
             &self.secret_env,
             &self.secret_file,
         )?);
+        for (key, value) in smolvm::util::parse_env_list(&self.env) {
+            env.retain(|(existing, _)| existing != &key);
+            env.push((key, value));
+        }
 
         // Check if this machine has an image — exec inside image rootfs if so.
         // Computed before the streaming branch so streamed execs on an image
