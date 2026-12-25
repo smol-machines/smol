@@ -1,7 +1,7 @@
 //! smol config — manage CLI configuration.
 
 use clap::{Args, Subcommand};
-use smolvm::settings::SmolSettings;
+use smolvm::settings::{CloudSection, SmolSettings};
 
 #[derive(Args, Debug)]
 pub struct ConfigCmd {
@@ -70,7 +70,7 @@ impl ConfigSetCmd {
             }
             Some(ConfigTarget::ApiKey) => {
                 let mut settings = SmolSettings::load()?;
-                settings.cloud.api_key = Some(self.value.clone());
+                set_api_key(&mut settings.cloud, &self.value);
                 settings.save()?;
                 eprintln!("API key configured.");
                 Ok(())
@@ -82,6 +82,14 @@ impl ConfigSetCmd {
             ),
         }
     }
+}
+
+/// Replace any browser session with a hand-set API key, clearing its refresh
+/// token and expiry as `logout` does, so no refresh writes it back over the key.
+fn set_api_key(cloud: &mut CloudSection, key: &str) {
+    cloud.api_key = Some(key.to_string());
+    cloud.refresh_token = None;
+    cloud.token_expires_at = None;
 }
 
 /// Reject cloud endpoints that would send the bearer token in cleartext.
@@ -177,7 +185,7 @@ fn print_registries(section: &str, config: &smolvm::registry::RegistryConfig) {
 
 #[cfg(test)]
 mod tests {
-    use super::{resolve_config_key, validate_cloud_endpoint, ConfigTarget};
+    use super::{resolve_config_key, set_api_key, validate_cloud_endpoint, ConfigTarget};
 
     // The spellings the tool itself prints must work. `auth status` says to run
     // `smol config set cloud.api_key smk_…` and `config show` labels the values
@@ -192,6 +200,21 @@ mod tests {
             resolve_config_key("cloud.endpoint"),
             Some(ConfigTarget::Endpoint)
         );
+    }
+
+    // Left behind, the session's expiry would renew the session over the key.
+    #[test]
+    fn a_hand_set_api_key_replaces_the_browser_session() {
+        let mut cloud = smolvm::settings::CloudSection {
+            api_key: Some("session-token".to_string()),
+            refresh_token: Some("refresh-token".to_string()),
+            token_expires_at: Some(1700000000),
+            ..Default::default()
+        };
+        set_api_key(&mut cloud, "api-key");
+        assert_eq!(cloud.api_key.as_deref(), Some("api-key"));
+        assert!(cloud.refresh_token.is_none());
+        assert!(!cloud.is_token_expired());
     }
 
     #[test]
