@@ -199,9 +199,9 @@ every writer first, or add `--force`: a writer that is still attached then
 fails its next publish.
 
 Use a filesystem name to mount and the local directory to check status, flush
-or unmount. The default 20 GiB cache target applies to clean data. Adjust it
-with `--cache-size` on mount. Leave room for edits and metadata. A larger cache
-does not guarantee offline access. Flush before disconnecting and keep local
+or unmount. By default the cache of clean data targets an eighth of the free
+disk space, at most 20 GiB. Adjust it with `--cache-size` on mount. Leave room
+for edits and metadata. A larger cache does not guarantee offline access. Flush before disconnecting and keep local
 state until edits have synced.
 
 Mounting on another machine requests write access. The previous writer
