@@ -1490,6 +1490,7 @@ class CloudTransport:
             elif kind == "lost":
                 yield {
                     "kind": "stderr",
+                    "lost": piece[2] - piece[1],
                     "data": f"[smol: {piece[2] - piece[1]} bytes of output were dropped by the "
                     "machine's node before this client read them]\n",
                 }

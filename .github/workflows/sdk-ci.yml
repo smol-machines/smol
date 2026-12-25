@@ -228,7 +228,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           python -m venv "$RUNNER_TEMP/verifiers"
-          "$RUNNER_TEMP/verifiers/bin/pip" install 'verifiers>=0.2,<0.4.1'
+          "$RUNNER_TEMP/verifiers/bin/pip" install 'verifiers>=0.4.1,<0.6'
           "$RUNNER_TEMP/verifiers/bin/python" tests/test_verifiers_adapter.py
       - name: Adapter contract · Harbor
         if: ${{ !cancelled() }}
