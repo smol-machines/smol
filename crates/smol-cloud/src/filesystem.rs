@@ -360,7 +360,11 @@ impl Mount {
         mut broker: impl FnMut(Option<Value>) -> Option<Value>,
     ) -> Result<Self> {
         validate(name)?;
-        let mut child = helper(bundled)?
+        let mut provider = helper(bundled)?;
+        // Ctrl-C in a terminal is for the supervisor, which then closes the mount.
+        #[cfg(unix)]
+        std::os::unix::process::CommandExt::process_group(&mut provider, 0);
+        let mut child = provider
             .args([command, name])
             .arg(path)
             .arg(cache)

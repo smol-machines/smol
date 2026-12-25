@@ -1,4 +1,5 @@
 //! Smol Cloud filesystems. VM disks keep their existing attachment semantics.
+use super::fs_files::{self, Target};
 use anyhow::{bail, Context, Result};
 use clap::{Args, Subcommand};
 use smol_cloud::filesystem::{self, Mount, MountMode};
@@ -27,22 +28,39 @@ enum Action {
         #[cfg_attr(feature = "linked-volumes", arg(hide = true))]
         shared: bool,
     },
-    /// List filesystems and stored bytes
+    /// List filesystems, or the files in one
     #[command(alias = "list")]
     Ls {
+        /// Show the files in NAME or NAME:/PATH instead
+        #[arg(conflicts_with = "shared")]
+        target: Option<Target>,
         /// List the shared filesystem namespace
         #[arg(long)]
         #[cfg_attr(feature = "linked-volumes", arg(hide = true))]
         shared: bool,
     },
-    /// Permanently delete a filesystem and its data
+    /// Copy a file or a folder's contents into a filesystem, creating it if needed
+    Put {
+        /// File or folder on this computer
+        source: PathBuf,
+        /// NAME or NAME:/PATH
+        target: Target,
+    },
+    /// Copy a file or a folder's contents out of a filesystem
+    Get {
+        /// NAME or NAME:/PATH
+        source: Target,
+        /// Where to put it on this computer (default: the same name, here)
+        target: Option<PathBuf>,
+    },
+    /// Delete a file or folder (NAME:/PATH), or a whole filesystem (NAME)
     #[command(alias = "delete")]
     Rm {
-        name: String,
-        /// Confirm permanent deletion
-        #[arg(long, required = true)]
+        target: Target,
+        /// Confirm deleting a folder or a whole filesystem
+        #[arg(long)]
         yes: bool,
-        /// Delete even while a writer is attached; its next publish fails
+        /// Delete the filesystem even while a writer is attached; its next publish fails
         #[arg(long)]
         force: bool,
     },
@@ -112,13 +130,20 @@ enum Action {
 }
 impl FsCmd {
     pub fn run(self) -> Result<()> {
+        // One line with the reason: the caller prints only the outermost message.
+        self.dispatch().map_err(|e| match e.chain().len() {
+            1 => e,
+            _ => anyhow::anyhow!("{e:#}"),
+        })
+    }
+    fn dispatch(self) -> Result<()> {
         #[cfg(feature = "linked-volumes")]
         match &self.command {
             Action::Mount {
                 replica: Some(_), ..
             } => bail!("Replicated journals require a storage worker. No filesystem was mounted."),
             Action::Create { shared: true, .. }
-            | Action::Ls { shared: true }
+            | Action::Ls { shared: true, .. }
             | Action::Mount { shared: true, .. }
             | Action::Snapshot { .. }
             | Action::Checkout { .. }
@@ -128,13 +153,28 @@ impl FsCmd {
         }
         let tenant = self.tenant.as_deref();
         match self.command {
-            Action::Rm { name, yes, force } => {
+            Action::Rm { target, yes, .. } if target.has_path => {
+                fs_files::rm(&client(tenant)?, &target, yes)?
+            }
+            Action::Rm {
+                target: Target { name, .. },
+                yes,
+                force,
+            } => {
                 if !yes {
-                    bail!("Pass --yes to permanently delete this filesystem");
+                    bail!("Pass --yes to permanently delete the filesystem {name} and its files");
                 }
                 client(tenant)?.delete_filesystem_volume(&name, force)?;
                 println!("Deleted {name}");
             }
+            Action::Put { source, target } => fs_files::put(&client(tenant)?, &source, &target)?,
+            Action::Get { source, target } => {
+                fs_files::get(&client(tenant)?, &source, target.as_deref())?
+            }
+            Action::Ls {
+                target: Some(target),
+                ..
+            } => fs_files::ls(&client(tenant)?, &target)?,
             Action::Create { name, shared } => {
                 let cloud = client(tenant)?;
                 if shared {
@@ -144,7 +184,7 @@ impl FsCmd {
                 }
                 println!("Created {name}");
             }
-            Action::Ls { shared } => {
+            Action::Ls { shared, .. } => {
                 let cloud = client(tenant)?;
                 let items = if shared {
                     cloud.shared_volumes()?
@@ -413,6 +453,14 @@ mod tests {
     fn filesystem_commands_accept_names_and_local_paths() {
         for args in [
             &["ls"][..],
+            &["ls", "project"],
+            &["ls", "project:/src"],
+            &["put", "my work", "project"],
+            &["put", "notes.md", "project:/docs/"],
+            &["get", "project"],
+            &["get", "project:/docs/notes.md", "."],
+            &["rm", "project:/docs/notes.md"],
+            &["rm", "project", "--yes"],
             &["create", "project"],
             &["mount", "project", "my work"],
             &["status", "my work"],
