@@ -149,27 +149,27 @@ permission to exec, connect, or expect the workload to respond.
 
 ## Storage
 
-Use **Filesystems** for portable files (`smol fs` or `smol filesystem`).
-Use **Volumes** for persistent storage on one cloud machine at a time.
-On accounts with volume access, run
+Storage is filesystems: a folder of files you can use from any computer and from
+cloud machines (`smol fs` or `smol filesystem`). A machine's own disk is kept with
+the machine and needs no setup.
 
 ```sh
-smol volume create work --size 20
-smol cloud deploy registry.smolmachines.com/library/alpine:latest --volume work:/workspace
-smol volume ls
+smol fs put ./project project            # copy a folder up
+smol fs ls project:/                     # list files
+smol fs get project ./copy               # copy it back down
+smol fs mount project ~/project          # open it as a folder
+smol cloud deploy library/python:3.12 --name agent --fs project:/work
 ```
 
-Only files under the mount persist in the volume. Use `--volume work:/`
-instead when creating a machine whose entire disk should persist.
-Delete the machine and wait for the volume to become available to reuse it.
-To permanently delete a volume, run `smol volume rm <id> --yes`.
+One computer or machine writes at a time; add `:ro` to `--fs`, or `--read-only` to
+`mount`, to read from any number of them.
 
 ## Cloud filesystems
 
 You can use `smol fs` or `smol filesystem` for every filesystem command.
 
-Sign in with an account that has filesystem access. The `smol` download includes
-the mount helper, `mighty-client`, beside `smol`. Choose a new or empty folder.
+Sign in first. The `smol` download includes the mount helper, `mighty-client`,
+beside `smol`. Choose a new or empty folder.
 
 ```bash
 smol auth login
