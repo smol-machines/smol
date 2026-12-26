@@ -1115,6 +1115,21 @@ func (t *cloudTransport) logs(ctx context.Context, tail int) (string, error) {
 	return string(data), err
 }
 
+// logsStream: the cloud API returns a log snapshot, not a stream.
+func (t *cloudTransport) logsStream(context.Context, int) iter.Seq2[[]byte, error] {
+	return func(yield func([]byte, error) bool) {
+		yield(nil, notSupported("following the workload log is local-only; read a snapshot with Logs."))
+	}
+}
+
+func (t *cloudTransport) consoleLog(context.Context, int) (string, error) {
+	return "", notSupported("ConsoleLog is local-only; the guest console lives on the machine's host.")
+}
+
+func (t *cloudTransport) execInteractive(context.Context, []string, *InteractiveOptions) (interactiveSession, error) {
+	return nil, notSupported("interactive exec sessions are local-only; the cloud target runs commands to completion with Exec.")
+}
+
 func (t *cloudTransport) exportArtifact(ctx context.Context) (map[string]any, error) {
 	out := map[string]any{}
 	if err := cloudJSON(ctx, t.conn, "POST", t.path("/export"), fetchOpts{json: map[string]any{}, timeout: cloudStartTimeout}, &out); err != nil {
@@ -1596,6 +1611,10 @@ func createCloud(ctx context.Context, cfg MachineConfig, c ConnectOptions) (tran
 	// run the workload as the image's default user.
 	if cfg.User != "" {
 		return nil, notSupported("User is local-only.")
+	}
+	// Refuse rather than silently run the image's own command.
+	if len(cfg.Command) > 0 {
+		return nil, notSupported("Command is local-only; the cloud target runs the image's own entrypoint and command.")
 	}
 	conn, err := cloudConnFor(c, "cloud target")
 	if err != nil {

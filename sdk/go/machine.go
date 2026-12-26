@@ -227,14 +227,15 @@ func (m *Machine) SetNetworkPolicy(ctx context.Context, policy NetworkPolicy) er
 }
 
 // SetEnv replaces every environment variable the machine's commands start
-// with, while it runs. Commands started from now on get the new set; processes
-// already running keep theirs. Cloud only for now.
+// with. Commands started from now on get the new set; processes already
+// running keep theirs. Locally the machine may be running or stopped.
 func (m *Machine) SetEnv(ctx context.Context, env map[string]string) error {
 	return m.t.setEnv(ctx, env)
 }
 
 // SetLabels changes this machine's labels: a value sets or replaces that key,
-// nil removes it, and keys not named are kept. Cloud only for now.
+// a nil removes it, and keys not named are kept. Locally labels never reach
+// the guest, so the machine's state does not matter.
 func (m *Machine) SetLabels(ctx context.Context, labels map[string]*string) error {
 	return m.t.setLabels(ctx, labels)
 }
@@ -447,12 +448,55 @@ func (m *Machine) Pack(ctx context.Context, path string) (string, error) { retur
 func (m *Machine) Info(ctx context.Context) (map[string]any, error) { return m.t.describe(ctx) }
 
 // Logs returns the last tail lines of the machine's workload log (100 when
-// tail is zero). Cloud only.
+// tail is zero): the stdout and stderr its workload wrote, kept across
+// restarts. On the local target the log is readable while the machine is
+// stopped; use LogsFollow to stream it as it grows.
 func (m *Machine) Logs(ctx context.Context, tail int) (string, error) {
 	if tail <= 0 {
 		tail = 100
 	}
 	return m.t.logs(ctx, tail)
+}
+
+// LogsFollow streams the machine's workload log as the workload writes it,
+// after first yielding its last tail lines (100 when tail is zero; a
+// negative tail yields the whole log first). Each yielded chunk is raw log
+// bytes. It keeps waiting for more, also while the machine is stopped, until
+// the loop is left or ctx ends, which it yields as an error. The log rotates
+// at 10 MiB, so output rotated away before it was read is skipped. Local only.
+func (m *Machine) LogsFollow(ctx context.Context, tail int) iter.Seq2[[]byte, error] {
+	if tail == 0 {
+		tail = 100
+	}
+	return m.t.logsStream(ctx, tail)
+}
+
+// ConsoleLog returns the machine's guest console log: the boot process's
+// own output, what a failed start prints. Locally the log holds the current
+// boot's output and appears once the machine has started; tail limits it to
+// the last lines (the whole capped log when zero). Local only.
+func (m *Machine) ConsoleLog(ctx context.Context, tail int) (string, error) {
+	return m.t.consoleLog(ctx, tail)
+}
+
+// ExecInteractive starts an interactive session: a command that stays open
+// while the program writes its stdin, resizes its terminal and reads its
+// output as events — a shell, a REPL, a test driver. It returns once the
+// command is running, so a command the machine cannot start fails here.
+//
+// Drain Events from one goroutine while another pumps WriteStdin; see
+// ExecSession for the concurrency and backpressure rules. Always Close the
+// session when done. ctx is checked before the start only: cancelling it later
+// does not end the session. Local only.
+func (m *Machine) ExecInteractive(ctx context.Context, command []string, opts *InteractiveOptions) (*ExecSession, error) {
+	if len(command) == 0 {
+		return nil, invalidConfig("ExecInteractive needs a command.")
+	}
+	s, err := m.t.execInteractive(ctx, command, opts)
+	if err != nil {
+		return nil, err
+	}
+	return &ExecSession{s}, nil
 }
 
 // ExportArtifact exports the stopped machine as a stored artifact and returns
