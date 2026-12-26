@@ -61,6 +61,8 @@ from .types import (
     PortEndpoint,
     PortSpec,
     PublishedPort,
+    FilesystemInfo,
+    VolumeInfo,
 )
 
 DEFAULT_CLOUD_URL = "https://api.smolmachines.com"
@@ -516,6 +518,13 @@ def _native_config(name: str, config: MachineConfig) -> dict:
             "cache_disk is cloud-only for now; locally, pass the base with "
             "`smolvm machine create --cache-disk`."
         )
+    if config.filesystems:
+        raise NotSupportedError(
+            "filesystems are cloud-only; locally, open one with `smol fs mount` and "
+            "pass the folder in mounts."
+        )
+    if config.volumes:
+        raise NotSupportedError("volumes are cloud-only.")
     cfg: dict[str, Any] = {
         "name": name,
         "persistent": config.persistent,
@@ -2424,14 +2433,15 @@ def _cloud_fetch(
     accept: str = "json",
     timeout: float = CLOUD_TIMEOUT_S,
     idempotent: bool = False,
+    once: bool = False,
 ) -> Any:
-    retries = _CLOUD_RETRIES.get((base_url, api_key), DEFAULT_CLOUD_RETRIES)
+    retries = 0 if once else _CLOUD_RETRIES.get((base_url, api_key), DEFAULT_CLOUD_RETRIES)
     attempt = 0
     while True:
         try:
             return _cloud_fetch_once(
                 base_url, api_key, method, path,
-                json_body=json_body, raw_body=raw_body, accept=accept, timeout=timeout,
+                json_body=json_body, raw_body=raw_body, accept=accept, timeout=timeout, once=once,
             )
         except SmolError as error:
             # A connection cut off (a control restarting, a dropped network) is
@@ -2460,6 +2470,7 @@ def _cloud_fetch_once(
     raw_body: Optional[bytes] = None,
     accept: str = "json",
     timeout: float = CLOUD_TIMEOUT_S,
+    once: bool = False,
 ) -> Any:
     headers = {"authorization": f"Bearer {api_key}"}
     data: Optional[bytes] = None
@@ -2471,7 +2482,8 @@ def _cloud_fetch_once(
         data = raw_body
 
     url = f"{base_url}{path}"
-    if _CLOUD_POOL.can_pool(url):
+    # A kept connection may be sent on twice, when the server had closed it.
+    if not once and _CLOUD_POOL.can_pool(url):
         return _cloud_fetch_pooled(url, method, path, data, headers, accept, timeout)
     return _cloud_fetch_urllib(url, method, path, data, headers, accept, timeout)
 
@@ -2911,14 +2923,14 @@ def make_transport(config: MachineConfig, conn: Optional[ConnectOptions] = None)
             )
         # Host bind-mounts are a local-only concept: a remote machine has no host
         # filesystem to bind. The cloud API has no field for them, so rather than
-        # silently dropping them, reject up front. (Cloud persistent storage is a
-        # separate, volume-based feature, not host mounts.) Published ports, by
+        # silently dropping them, reject up front. (Cloud persistent storage is
+        # `filesystems` and `volumes`, not host mounts.) Published ports, by
         # contrast, ARE a cloud feature — the control plane allocates a node host
         # port for each guest port and routes ingress to it.
         if config.mounts:
             raise NotSupportedError(
                 "host mounts are local-only and are not applied on the cloud target; "
-                "use cloud volumes for persistent storage instead."
+                "use filesystems or volumes for persistent storage instead."
             )
         if config.user is not None:
             raise NotSupportedError(
@@ -2985,6 +2997,16 @@ def make_transport(config: MachineConfig, conn: Optional[ConnectOptions] = None)
             body["labels"] = dict(config.labels)
         if config.cache_disk is not None:
             body["cacheDisk"] = _cache_disk_body(config.cache_disk)
+        if config.filesystems:
+            body["remoteMounts"] = [
+                {"source": f"fs://{f.name}", "mountPath": f.mount_path, "readonly": f.read_only}
+                for f in config.filesystems
+            ]
+        if config.volumes:
+            body["mounts"] = [
+                {"volume": v.name, "mountPath": v.mount_path, "readonly": v.read_only}
+                for v in config.volumes
+            ]
 
         created = _cloud_fetch(base_url, api_key, "POST", "/v1/machines", json_body=body) or {}
         machine_id = created["id"]
@@ -3398,6 +3420,77 @@ def delete_cache_disk(id_or_name: str, conn: Optional[ConnectOptions] = None) ->
     """Delete a cache disk and all its versions; refused while a machine uses it. Cloud only."""
     base_url, api_key = _cloud_credentials(conn or ConnectOptions(target="cloud"), "CacheDisk.delete")
     _cloud_fetch(base_url, api_key, "DELETE", f"/v1/cache-disks/{quote(id_or_name, safe='')}")
+
+
+def create_filesystem(name: str, single_writer: bool = False, conn: Optional[ConnectOptions] = None) -> None:
+    """Create an empty filesystem. Cloud only."""
+    base_url, api_key = _cloud_credentials(conn or ConnectOptions(target="cloud"), "Filesystem.create")
+    _cloud_fetch(
+        base_url, api_key, "POST", "/v1/filesystems", json_body={"name": name, "shared": not single_writer}
+    )
+
+
+def list_filesystems(conn: Optional[ConnectOptions] = None) -> list[FilesystemInfo]:
+    """Every filesystem in the account. Cloud only."""
+    base_url, api_key = _cloud_credentials(conn or ConnectOptions(target="cloud"), "Filesystem.list")
+    return [
+        FilesystemInfo(
+            name=str(f.get("name", "")),
+            stored_bytes=int(f.get("storedBytes", 0)),
+            retention_days=int(f.get("retentionDays", 0)),
+            shared=bool(f.get("shared", False)),
+        )
+        for f in _cloud_fetch(base_url, api_key, "GET", "/v1/filesystems") or []
+    ]
+
+
+def delete_filesystem(name: str, force: bool = False, conn: Optional[ConnectOptions] = None) -> None:
+    """Delete a filesystem and its files. Cloud only."""
+    base_url, api_key = _cloud_credentials(conn or ConnectOptions(target="cloud"), "Filesystem.delete")
+    query = "?force=true" if force else ""
+    # Once: a repeat could delete a filesystem made again under the name.
+    _cloud_fetch(base_url, api_key, "DELETE", f"/v1/filesystems/{quote(name, safe='')}{query}", once=True)
+
+
+def _volume_from(r: dict[str, Any]) -> VolumeInfo:
+    return VolumeInfo(
+        id=str(r.get("id", "")),
+        name=str(r.get("name", "")),
+        size_gb=int(r.get("sizeGb", 0)),
+        status=str(r.get("status", "")),
+        durability=str(r.get("durability", "")),
+        created_at=str(r.get("createdAt", "")),
+        machine_id=r.get("machineId"),
+    )
+
+
+def create_volume(name: str, size_gb: int, conn: Optional[ConnectOptions] = None) -> VolumeInfo:
+    """Create an empty volume. Cloud only."""
+    base_url, api_key = _cloud_credentials(conn or ConnectOptions(target="cloud"), "Volume.create")
+    # Named, so a service without durable volumes refuses rather than handing
+    # back one that is lost with its host.
+    body = {"name": name, "sizeGb": size_gb, "backend": "mighty"}
+    return _volume_from(_cloud_fetch(base_url, api_key, "POST", "/v1/volumes", json_body=body) or {})
+
+
+def list_volumes(conn: Optional[ConnectOptions] = None) -> list[VolumeInfo]:
+    """Every volume in the account. Cloud only."""
+    base_url, api_key = _cloud_credentials(conn or ConnectOptions(target="cloud"), "Volume.list")
+    return [_volume_from(v) for v in _cloud_fetch(base_url, api_key, "GET", "/v1/volumes") or []]
+
+
+def get_volume(volume_id: str, conn: Optional[ConnectOptions] = None) -> VolumeInfo:
+    """One volume by id. Cloud only."""
+    base_url, api_key = _cloud_credentials(conn or ConnectOptions(target="cloud"), "Volume.get")
+    return _volume_from(
+        _cloud_fetch(base_url, api_key, "GET", f"/v1/volumes/{quote(volume_id, safe='')}") or {}
+    )
+
+
+def delete_volume(volume_id: str, conn: Optional[ConnectOptions] = None) -> None:
+    """Delete a volume and its data by id. Cloud only."""
+    base_url, api_key = _cloud_credentials(conn or ConnectOptions(target="cloud"), "Volume.delete")
+    _cloud_fetch(base_url, api_key, "DELETE", f"/v1/volumes/{quote(volume_id, safe='')}")
 
 
 def upload_checkpoint(

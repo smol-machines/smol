@@ -494,6 +494,38 @@ machine.update_credential_values({"notion": rotated_key})
 On the cloud a value belongs to your account's credential of that name, so
 updating it reaches every machine bound to it.
 
+## Filesystems and volumes (cloud)
+
+A filesystem holds files that many machines and computers can read and write at
+the same time. Each one sees what the others write a few seconds later.
+
+```python
+from smol import Filesystem, FilesystemMount, Machine, MachineConfig
+
+Filesystem.create("project")
+m = Machine.create(MachineConfig(
+    image="python:3.12",
+    filesystems=[FilesystemMount("project", "/work")],
+))
+```
+
+Pass `read_only=True` where files should only be read. A machine with a filesystem
+needs open network access and cannot be branched or paused. `smol fs` opens the same
+files on your computer.
+
+A volume is a disk for one machine at a time, such as a database's. It is kept when
+the machine is deleted.
+
+```python
+from smol import Volume, VolumeMount
+
+Volume.create("pgdata", size_gb=20)
+db = Machine.create(MachineConfig(
+    image="postgres:17",
+    volumes=[VolumeMount("pgdata", "/var/lib/postgresql")],
+))
+```
+
 ## Cache disks (cloud)
 
 A cache disk is a disk image many machines start from, each through its own

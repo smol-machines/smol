@@ -843,6 +843,12 @@ func createLocal(ctx context.Context, cfg MachineConfig, c ConnectOptions) (tran
 	if cfg.AutoStop > 0 || cfg.TTL > 0 {
 		return nil, notSupported("AutoStop and TTL are cloud-only; stop or delete a local machine yourself.")
 	}
+	if len(cfg.Filesystems) > 0 {
+		return nil, notSupported("Filesystems are cloud-only; locally, open one with `smol fs mount` and pass the folder in Mounts.")
+	}
+	if len(cfg.Volumes) > 0 {
+		return nil, notSupported("Volumes are cloud-only.")
+	}
 	if err := localCall(ctx, "create", toNativeConfig(name, cfg), nil); err != nil {
 		return nil, err
 	}

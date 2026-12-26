@@ -236,9 +236,40 @@ pub struct CreateMachine {
     /// The cache disk the machine starts from.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cache_disk: Option<MachineCacheDisk>,
+    /// Volumes of the account to attach.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub mounts: Vec<VolumeMount>,
+    /// Filesystems of the account (`fs://NAME`) and S3 buckets
+    /// (`s3://bucket[/prefix]`) to mount.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub remote_mounts: Vec<RemoteMount>,
     /// Leave `/workspace` to the image: no storage-disk workspace there.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub no_workspace: Option<bool>,
+}
+
+/// A volume attached to a machine.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VolumeMount {
+    /// The volume's name.
+    pub volume: String,
+    /// Absolute path inside the machine.
+    pub mount_path: String,
+    /// Mount it read-only.
+    pub readonly: bool,
+}
+
+/// A filesystem or bucket mounted in a machine.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteMount {
+    /// `fs://NAME` or `s3://bucket[/prefix]`.
+    pub source: String,
+    /// Absolute path inside the machine.
+    pub mount_path: String,
+    /// Mount it read-only.
+    pub readonly: bool,
 }
 
 /// Which cache disk a machine starts from.
@@ -756,7 +787,7 @@ pub struct Usage {
 }
 
 /// A named volume that can be attached to a cloud machine.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MachineVolume {
     /// Immutable identifier used for deletion.
@@ -769,6 +800,9 @@ pub struct MachineVolume {
     pub status: String,
     /// Whether contents survive loss of the host.
     pub durability: String,
+    /// The machine whose own disk this is. `None` for one created by name.
+    #[serde(default)]
+    pub machine_id: Option<String>,
 }
 
 #[cfg(test)]

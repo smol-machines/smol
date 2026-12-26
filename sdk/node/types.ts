@@ -301,6 +301,11 @@ export interface MachineConfig {
    *  its mount path (or `mountPath`) through the machine's own copy-on-write
    *  layer. Cloud only. See {@link CacheDisk}. */
   cacheDisk?: CacheDiskRef;
+  /** Filesystems of your account to mount. Cloud only; the machine needs open
+   *  network access and cannot be branched or paused. See {@link Filesystem}. */
+  filesystems?: FilesystemMount[];
+  /** Volumes of your account to attach. Cloud only. See {@link Volume}. */
+  volumes?: VolumeMount[];
   /** Working directory for the image workload, set at create. Overrides
    *  the image's own workdir. */
   workdir?: string;
@@ -665,6 +670,62 @@ export interface ResumeOptions {
   egressInterceptor?: EgressInterceptor;
   /** Wait for the guest to be ready before returning (default true). */
   waitUntilReady?: boolean;
+}
+
+/** A filesystem of your account mounted in a cloud machine. */
+export interface FilesystemMount {
+  name: string;
+  /** Absolute path inside the machine. */
+  mountPath: string;
+  /** Default false. */
+  readOnly?: boolean;
+}
+
+/** Options for creating a filesystem. */
+export interface CreateFilesystemOptions {
+  name: string;
+  /** Let one machine or computer write at a time, rather than many at once.
+   *  Cannot be changed later. */
+  singleWriter?: boolean;
+}
+
+/** A filesystem: files many machines and computers can use at once. */
+export interface FilesystemInfo {
+  name: string;
+  /** Bytes stored, earlier versions included. */
+  storedBytes: number;
+  /** Days earlier versions are kept; 0 keeps them all. */
+  retentionDays: number;
+  /** Whether many can write at once. Otherwise one does at a time. */
+  shared: boolean;
+}
+
+/** A volume of your account attached to a cloud machine. */
+export interface VolumeMount {
+  name: string;
+  /** Absolute path inside the machine. */
+  mountPath: string;
+  /** Default false. */
+  readOnly?: boolean;
+}
+
+/** Options for creating a volume. */
+export interface CreateVolumeOptions {
+  name: string;
+  sizeGb: number;
+}
+
+/** A volume: a disk one machine uses at a time, kept when it is deleted. */
+export interface VolumeInfo {
+  id: string;
+  name: string;
+  sizeGb: number;
+  status: string;
+  /** `durable`, or `ephemeral` for one lost with the host it is on. */
+  durability: string;
+  createdAt: string;
+  /** The machine whose own disk this is; absent for one created by name. */
+  machineId?: string | null;
 }
 
 /** Which cache disk a machine starts from. */

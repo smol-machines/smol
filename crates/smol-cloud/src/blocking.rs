@@ -340,6 +340,16 @@ impl Client {
         )
     }
 
+    /// One machine volume by id.
+    pub fn machine_volume(&self, id: &str) -> Result<crate::types::MachineVolume> {
+        self.json(
+            reqwest::Method::GET,
+            &format!("/v1/volumes/{}", encode_path(id)),
+            Body::None,
+            REQUEST_TIMEOUT,
+        )
+    }
+
     /// Request persistent storage explicitly. The server default is node-local.
     pub fn create_machine_volume(
         &self,
@@ -2481,6 +2491,7 @@ mod tests {
             &[
                 "POST /v1/volumes",
                 "GET /v1/volumes",
+                "GET /v1/volumes/vol-1",
                 "DELETE /v1/volumes/vol-1",
             ],
             vec![
@@ -2490,6 +2501,11 @@ mod tests {
                     r#"{"id":"vol-1","name":"work","status":"available","sizeGb":20,"durability":"durable"}"#,
                 ),
                 ("200 OK", "", "[]"),
+                (
+                    "200 OK",
+                    "",
+                    r#"{"id":"vol-1","name":"work","status":"available","sizeGb":20,"durability":"durable","machineId":"m-1"}"#,
+                ),
                 ("204 No Content", "", ""),
             ],
         );
@@ -2497,8 +2513,13 @@ mod tests {
         let v = client.create_machine_volume("work", 20).unwrap();
         assert_eq!(v.size_gb, 20);
         assert!(client.machine_volumes().unwrap().is_empty());
+        let got = client.machine_volume(&v.id).unwrap();
+        assert_eq!(
+            (v.machine_id, got.machine_id.as_deref()),
+            (None, Some("m-1"))
+        );
         client.delete_machine_volume(&v.id).unwrap();
-        assert_eq!(seen.load(std::sync::atomic::Ordering::SeqCst), 3);
+        assert_eq!(seen.load(std::sync::atomic::Ordering::SeqCst), 4);
     }
 
     #[test]

@@ -1393,6 +1393,101 @@ impl CacheDisk {
     }
 }
 
+fn storage_client(connect: &ConnectOptions, what: &str) -> Result<smol_cloud::blocking::Client> {
+    if connect.target() != Target::Cloud {
+        return Err(Error::new(
+            ErrorKind::NotSupported,
+            format!("{what} are a cloud target feature"),
+        ));
+    }
+    connect.client()
+}
+
+/// Filesystems: files that many cloud machines and computers can read and write
+/// at the same time. Each sees what the others write a few seconds later, and
+/// `smol fs` opens the same files on a computer. Cloud only.
+///
+/// ```no_run
+/// # fn main() -> smolmachines::Result<()> {
+/// use smolmachines::{ConnectOptions, Filesystem, FilesystemMount, Machine};
+/// let cloud = ConnectOptions::cloud();
+/// Filesystem::create(&cloud, "project")?;
+/// let m = Machine::builder("dev")
+///     .image("rust:1.90")
+///     .filesystem(FilesystemMount::new("project", "/work"))
+///     .create_with(&cloud)?;
+/// # Ok(()) }
+/// ```
+pub struct Filesystem;
+
+impl Filesystem {
+    /// Create an empty filesystem that many can write at once.
+    pub fn create(connect: &ConnectOptions, name: &str) -> Result<()> {
+        Ok(storage_client(connect, "filesystems")?.create_filesystem_volume(name, true)?)
+    }
+
+    /// Create an empty filesystem that one machine or computer writes at a
+    /// time. That cannot be changed later.
+    pub fn create_single_writer(connect: &ConnectOptions, name: &str) -> Result<()> {
+        Ok(storage_client(connect, "filesystems")?.create_filesystem_volume(name, false)?)
+    }
+
+    /// Every filesystem in the account.
+    pub fn list(connect: &ConnectOptions) -> Result<Vec<smol_cloud::filesystem::FilesystemVolume>> {
+        Ok(storage_client(connect, "filesystems")?.filesystem_volumes()?)
+    }
+
+    /// Delete a filesystem and its files. Refused while something is writing to
+    /// it, unless `force`.
+    pub fn delete(connect: &ConnectOptions, name: &str, force: bool) -> Result<()> {
+        Ok(storage_client(connect, "filesystems")?.delete_filesystem_volume(name, force)?)
+    }
+}
+
+/// Volumes: disks that outlive the machine they are attached to, used by one
+/// machine at a time. To share files between machines use a [`Filesystem`].
+/// Cloud only.
+///
+/// ```no_run
+/// # fn main() -> smolmachines::Result<()> {
+/// use smolmachines::{ConnectOptions, Machine, Volume, VolumeMount};
+/// let cloud = ConnectOptions::cloud();
+/// Volume::create(&cloud, "pgdata", 20)?;
+/// let db = Machine::builder("db")
+///     .image("postgres:17")
+///     .volume(VolumeMount::new("pgdata", "/var/lib/postgresql"))
+///     .create_with(&cloud)?;
+/// # Ok(()) }
+/// ```
+pub struct Volume;
+
+impl Volume {
+    /// Create an empty volume.
+    pub fn create(
+        connect: &ConnectOptions,
+        name: &str,
+        size_gb: u32,
+    ) -> Result<smol_cloud::types::MachineVolume> {
+        Ok(storage_client(connect, "volumes")?.create_machine_volume(name, size_gb)?)
+    }
+
+    /// Every volume in the account.
+    pub fn list(connect: &ConnectOptions) -> Result<Vec<smol_cloud::types::MachineVolume>> {
+        Ok(storage_client(connect, "volumes")?.machine_volumes()?)
+    }
+
+    /// One volume by id.
+    pub fn get(connect: &ConnectOptions, id: &str) -> Result<smol_cloud::types::MachineVolume> {
+        Ok(storage_client(connect, "volumes")?.machine_volume(id)?)
+    }
+
+    /// Delete a volume and its data. Takes the id, not the name, so a name used
+    /// again cannot delete the wrong one.
+    pub fn delete(connect: &ConnectOptions, id: &str) -> Result<()> {
+        Ok(storage_client(connect, "volumes")?.delete_machine_volume(id)?)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

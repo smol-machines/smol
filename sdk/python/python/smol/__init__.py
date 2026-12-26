@@ -24,7 +24,7 @@ from .device_handoff import (
     DeviceTensor,
     publish_device_adapter,
 )
-from .machine import CacheDisk, Episode, Job, Machine
+from .machine import CacheDisk, Episode, Filesystem, Job, Machine, Volume
 from .transport import ExecStream, local_availability, set_seed_digest_ttl
 from .rollout import RolloutClient, RolloutError, adapter_sha256
 from .types import (
@@ -37,6 +37,8 @@ from .types import (
     EgressInterceptor,
     ExecOptions,
     ExecResult,
+    FilesystemInfo,
+    FilesystemMount,
     ImageInfo,
     JobInfo,
     JobOutput,
@@ -53,6 +55,8 @@ from .types import (
     PortEndpoint,
     PortSpec,
     ResourceSpec,
+    VolumeInfo,
+    VolumeMount,
 )
 
 __version__ = "1.45.9"
@@ -77,6 +81,12 @@ __all__ = [
     "CacheDiskRef",
     "CacheDiskVersion",
     "PublishedCacheDisk",
+    "Filesystem",
+    "FilesystemInfo",
+    "FilesystemMount",
+    "Volume",
+    "VolumeInfo",
+    "VolumeMount",
     "ResourceSpec",
     "MountSpec",
     "PortSpec",

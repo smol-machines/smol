@@ -1608,7 +1608,7 @@ func createCloud(ctx context.Context, cfg MachineConfig, c ConnectOptions) (tran
 	// silently drop the mounts.
 	if len(cfg.Mounts) > 0 {
 		return nil, notSupported("host mounts are local-only and are not applied on the cloud target; " +
-			"use cloud volumes for persistent storage instead.")
+			"use Filesystems or Volumes for persistent storage instead.")
 	}
 	resources := map[string]any{"diskGb": nil}
 	if cfg.Resources.CPUs > 0 {
@@ -1656,6 +1656,20 @@ func createCloud(ctx context.Context, cfg MachineConfig, c ConnectOptions) (tran
 			ports[i] = map[string]int{"port": p.Guest}
 		}
 		body["ports"] = ports
+	}
+	if len(cfg.Filesystems) > 0 {
+		mounts := make([]map[string]any, len(cfg.Filesystems))
+		for i, f := range cfg.Filesystems {
+			mounts[i] = map[string]any{"source": "fs://" + f.Name, "mountPath": f.MountPath, "readonly": f.ReadOnly}
+		}
+		body["remoteMounts"] = mounts
+	}
+	if len(cfg.Volumes) > 0 {
+		mounts := make([]map[string]any, len(cfg.Volumes))
+		for i, v := range cfg.Volumes {
+			mounts[i] = map[string]any{"volume": v.Name, "mountPath": v.MountPath, "readonly": v.ReadOnly}
+		}
+		body["mounts"] = mounts
 	}
 	if len(cfg.Env) > 0 {
 		body["env"] = cfg.Env

@@ -154,6 +154,64 @@ impl Mount {
     }
 }
 
+/// A filesystem of your account mounted in a cloud machine. See
+/// [`crate::Filesystem`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FilesystemMount {
+    /// The filesystem's name.
+    pub name: String,
+    /// Absolute path inside the machine.
+    pub mount_path: String,
+    /// Mount it read-only.
+    pub read_only: bool,
+}
+
+impl FilesystemMount {
+    /// A writable mount.
+    pub fn new(name: impl Into<String>, mount_path: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            mount_path: mount_path.into(),
+            read_only: false,
+        }
+    }
+
+    /// Make it read-only.
+    pub fn read_only(mut self) -> Self {
+        self.read_only = true;
+        self
+    }
+}
+
+/// A volume of your account attached to a cloud machine. See
+/// [`crate::Volume`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VolumeMount {
+    /// The volume's name.
+    pub name: String,
+    /// Absolute path inside the machine.
+    pub mount_path: String,
+    /// Mount it read-only.
+    pub read_only: bool,
+}
+
+impl VolumeMount {
+    /// A writable mount.
+    pub fn new(name: impl Into<String>, mount_path: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            mount_path: mount_path.into(),
+            read_only: false,
+        }
+    }
+
+    /// Make it read-only.
+    pub fn read_only(mut self) -> Self {
+        self.read_only = true;
+        self
+    }
+}
+
 /// An inbound port forward from the host into the guest.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Port {
@@ -290,6 +348,11 @@ pub struct MachineConfig {
     pub credentials: Vec<Credential>,
     /// Start from a published version of one of your cache disks (cloud only).
     pub cache_disk: Option<smol_cloud::types::MachineCacheDisk>,
+    /// Filesystems of your account to mount (cloud only). The machine needs open
+    /// network access and cannot be branched or paused.
+    pub filesystems: Vec<FilesystemMount>,
+    /// Volumes of your account to attach (cloud only).
+    pub volumes: Vec<VolumeMount>,
     /// Inbound port forwards.
     pub ports: Vec<Port>,
     /// VM sizing and devices.
@@ -354,6 +417,19 @@ impl MachineConfig {
                 ErrorKind::NotSupported,
                 "cache_disk is cloud-only for now; locally, pass the base with \
                  `smolvm machine create --cache-disk`",
+            ));
+        }
+        if !self.filesystems.is_empty() {
+            return Err(Error::new(
+                ErrorKind::NotSupported,
+                "filesystems are cloud-only; locally, open one with `smol fs mount` and \
+                 pass the folder to mount()",
+            ));
+        }
+        if !self.volumes.is_empty() {
+            return Err(Error::new(
+                ErrorKind::NotSupported,
+                "volumes are cloud-only",
             ));
         }
         if self.egress_interceptor.is_some() && self.branchable {
@@ -623,7 +699,20 @@ impl MachineConfig {
             return Err(Error::new(
                 ErrorKind::NotSupported,
                 "host mounts are local-only and are not applied on the cloud target; \
-                 use cloud volumes for persistent storage instead",
+                 use filesystems or volumes for persistent storage instead",
+            ));
+        }
+        if let Some(mount) = self
+            .mounts
+            .iter()
+            .find(|mount| !mount.source.starts_with("s3://"))
+        {
+            return Err(Error::new(
+                ErrorKind::NotSupported,
+                format!(
+                    "the cloud target mounts s3:// buckets only, not {}",
+                    mount.source
+                ),
             ));
         }
 
@@ -694,6 +783,29 @@ impl MachineConfig {
             labels: self.labels.into_iter().collect(),
             credentials: self.credentials.into_iter().map(|c| c.name).collect(),
             cache_disk: self.cache_disk,
+            mounts: self
+                .volumes
+                .into_iter()
+                .map(|volume| wire::VolumeMount {
+                    volume: volume.name,
+                    mount_path: volume.mount_path,
+                    readonly: volume.read_only,
+                })
+                .collect(),
+            remote_mounts: self
+                .filesystems
+                .into_iter()
+                .map(|fs| wire::RemoteMount {
+                    source: format!("fs://{}", fs.name),
+                    mount_path: fs.mount_path,
+                    readonly: fs.read_only,
+                })
+                .chain(self.mounts.into_iter().map(|bucket| wire::RemoteMount {
+                    source: bucket.source,
+                    mount_path: bucket.target,
+                    readonly: bucket.read_only,
+                }))
+                .collect(),
             // Only sent when asked for: a control plane without workspace-less
             // create ignores the field.
             no_workspace: self.resources.no_workspace.filter(|on| *on),
@@ -752,6 +864,18 @@ impl MachineBuilder {
     /// Expose a directory in the guest.
     pub fn mount(mut self, mount: Mount) -> Self {
         self.config.mounts.push(mount);
+        self
+    }
+
+    /// Mount a filesystem of your account. Cloud only.
+    pub fn filesystem(mut self, filesystem: FilesystemMount) -> Self {
+        self.config.filesystems.push(filesystem);
+        self
+    }
+
+    /// Attach a volume of your account. Cloud only.
+    pub fn volume(mut self, volume: VolumeMount) -> Self {
+        self.config.volumes.push(volume);
         self
     }
 
@@ -1137,6 +1261,46 @@ mod tests {
 
         let error = credentialed().into_cloud_request().unwrap_err();
         assert_eq!(error.kind(), ErrorKind::NotSupported);
+    }
+
+    #[test]
+    fn a_cloud_machine_mounts_filesystems_volumes_and_buckets() {
+        let build = || {
+            MachineBuilder::new("m")
+                .image("alpine")
+                .filesystem(FilesystemMount::new("project", "/work"))
+                .volume(VolumeMount::new("pgdata", "/data").read_only())
+        };
+        let mut config = build().config;
+        config
+            .mounts
+            .push(Mount::new("s3://b/p", "/bucket").read_only());
+        let body = serde_json::to_value(config.into_cloud_request().unwrap()).unwrap();
+        assert_eq!(
+            body["remoteMounts"],
+            serde_json::json!([
+                {"source": "fs://project", "mountPath": "/work", "readonly": false},
+                {"source": "s3://b/p", "mountPath": "/bucket", "readonly": true},
+            ])
+        );
+        assert_eq!(
+            body["mounts"],
+            serde_json::json!([{"volume": "pgdata", "mountPath": "/data", "readonly": true}])
+        );
+
+        // A bucket the cloud cannot mount is refused, not dropped.
+        let mut config = build().config;
+        config.mounts.push(Mount::new("gs://b", "/bucket"));
+        let refused = config.into_cloud_request().unwrap_err();
+        assert_eq!(refused.kind(), ErrorKind::NotSupported);
+
+        for local in [
+            MachineBuilder::new("m").filesystem(FilesystemMount::new("project", "/work")),
+            MachineBuilder::new("m").volume(VolumeMount::new("pgdata", "/data")),
+        ] {
+            let refused = local.config.into_local_args().unwrap_err();
+            assert_eq!(refused.kind(), ErrorKind::NotSupported);
+        }
     }
 
     #[test]

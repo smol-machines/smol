@@ -27,6 +27,13 @@ import {
   listCacheDisks,
   getCacheDisk,
   deleteCacheDisk,
+  createFilesystem,
+  listFilesystems,
+  deleteFilesystem,
+  createVolume,
+  listVolumes,
+  getVolume,
+  deleteVolume,
   type CloudCheckpointInfo,
   type RawExec,
   type Transport,
@@ -35,6 +42,10 @@ import type {
   MachineMetrics,
   CacheDiskInfo,
   CreateCacheDiskOptions,
+  CreateFilesystemOptions,
+  CreateVolumeOptions,
+  FilesystemInfo,
+  VolumeInfo,
   CredentialSpec,
   PublishedCacheDisk,
   MachineResources,
@@ -942,5 +953,74 @@ export class CacheDisk {
   /** Delete a cache disk and all its versions; refused while a machine uses it. */
   static delete(idOrName: string, conn: ConnectOptions = {}): Promise<void> {
     return deleteCacheDisk(idOrName, conn);
+  }
+}
+
+/**
+ * Filesystems: files that many cloud machines and computers can read and write
+ * at the same time (cloud target).
+ *
+ * ```ts
+ * await Filesystem.create({ name: "project" });
+ * const m = await Machine.create({
+ *   image: "node:22",
+ *   filesystems: [{ name: "project", mountPath: "/work" }],
+ * });
+ * ```
+ *
+ * Each machine sees what the others write a few seconds later. `smol fs` opens
+ * the same files on a computer.
+ */
+export class Filesystem {
+  /** Create an empty filesystem. */
+  static create(options: CreateFilesystemOptions, conn: ConnectOptions = {}): Promise<void> {
+    return createFilesystem(options, conn);
+  }
+
+  /** Every filesystem in the account. */
+  static list(conn: ConnectOptions = {}): Promise<FilesystemInfo[]> {
+    return listFilesystems(conn);
+  }
+
+  /** Delete a filesystem and its files. Refused while something is writing to
+   *  it, unless `force`. */
+  static delete(name: string, options: { force?: boolean } = {}, conn: ConnectOptions = {}): Promise<void> {
+    return deleteFilesystem(name, options, conn);
+  }
+}
+
+/**
+ * Volumes: disks that outlive the machine they are attached to, used by one
+ * machine at a time (cloud target). To share files between machines use a
+ * {@link Filesystem}.
+ *
+ * ```ts
+ * await Volume.create({ name: "pgdata", sizeGb: 20 });
+ * const db = await Machine.create({
+ *   image: "postgres:17",
+ *   volumes: [{ name: "pgdata", mountPath: "/var/lib/postgresql" }],
+ * });
+ * ```
+ */
+export class Volume {
+  /** Create an empty volume. */
+  static create(options: CreateVolumeOptions, conn: ConnectOptions = {}): Promise<VolumeInfo> {
+    return createVolume(options, conn);
+  }
+
+  /** Every volume in the account. */
+  static list(conn: ConnectOptions = {}): Promise<VolumeInfo[]> {
+    return listVolumes(conn);
+  }
+
+  /** One volume by id. */
+  static get(id: string, conn: ConnectOptions = {}): Promise<VolumeInfo> {
+    return getVolume(id, conn);
+  }
+
+  /** Delete a volume and its data. Takes the id, not the name, so a name used
+   *  again cannot delete the wrong one. */
+  static delete(id: string, conn: ConnectOptions = {}): Promise<void> {
+    return deleteVolume(id, conn);
   }
 }

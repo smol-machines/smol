@@ -10,7 +10,7 @@
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { inspect } from "node:util";
-import { CacheDisk, Machine, NotSupportedError, SmolError } from "../index";
+import { CacheDisk, Filesystem, Machine, Volume, NotSupportedError, SmolError } from "../index";
 
 let passed = 0;
 let failed = 0;
@@ -82,6 +82,22 @@ const server = createServer(async (req, res) => {
     versions: [{ version, sizeBytes: 262144, sha256: "ab".repeat(32), createdAt: "" }],
     createdAt: "",
   });
+  const volumeInfo = { id: "vol-1", name: "pgdata", nodeId: "", sizeGb: 20, status: "available", createdAt: "", durability: "durable" };
+  if (url.startsWith("/v1/filesystems") || url.startsWith("/v1/volumes")) {
+    const raw = (await readBody(req)).toString();
+    seen.storage = [...(seen.storage ?? []), raw ? `${method} ${url} ${raw}` : `${method} ${url}`];
+    if (url === "/v1/filesystems/busy") return json(503, { status: 503, code: "unavailable", detail: "try again" });
+    if (method === "GET") {
+      if (url === "/v1/filesystems") {
+        return json(200, [{ name: "project", storedBytes: 42, retentionDays: 30, shared: true }]);
+      }
+      return json(200, url === "/v1/volumes" ? [volumeInfo] : volumeInfo);
+    }
+    if (method === "POST" && url === "/v1/volumes") return json(200, volumeInfo);
+    // Creating a filesystem and both deletes answer with no body.
+    res.statusCode = method === "POST" ? 201 : url.startsWith("/v1/filesystems") ? 202 : 204;
+    return res.end();
+  }
   if (method === "POST" && url === "/v1/cache-disks") {
     seen.cacheDiskCreate = JSON.parse((await readBody(req)).toString() || "{}");
     return json(201, cacheDiskInfo(0));
@@ -1424,6 +1440,59 @@ async function main(): Promise<void> {
     localCacheRefused = e instanceof NotSupportedError;
   }
   check("a local cacheDisk is refused as NotSupported", localCacheRefused);
+
+  // Filesystems and volumes: the account API, and a machine that has both.
+  await Filesystem.create({ name: "project" }, cloud);
+  await Filesystem.create({ name: "notes", singleWriter: true }, cloud);
+  const [fsInfo] = await Filesystem.list(cloud);
+  await Filesystem.delete("project", {}, cloud);
+  await Filesystem.delete("project", { force: true }, cloud);
+  await Filesystem.delete("busy", {}, cloud).catch(() => {});
+  const vol = await Volume.create({ name: "pgdata", sizeGb: 20 }, cloud);
+  const vols = await Volume.list(cloud);
+  const got = await Volume.get("vol-1", cloud);
+  await Volume.delete("vol-1", cloud);
+  check(
+    "filesystems and volumes use the account API, and a failed filesystem delete is sent once",
+    JSON.stringify(seen.storage) === JSON.stringify([
+      'POST /v1/filesystems {"name":"project","shared":true}',
+      'POST /v1/filesystems {"name":"notes","shared":false}',
+      "GET /v1/filesystems",
+      "DELETE /v1/filesystems/project",
+      "DELETE /v1/filesystems/project?force=true",
+      "DELETE /v1/filesystems/busy",
+      'POST /v1/volumes {"name":"pgdata","sizeGb":20,"backend":"mighty"}',
+      "GET /v1/volumes",
+      "GET /v1/volumes/vol-1",
+      "DELETE /v1/volumes/vol-1",
+    ]),
+    JSON.stringify(seen.storage),
+  );
+  check("filesystem and volume details are returned",
+    fsInfo.shared && fsInfo.storedBytes === 42 && vol.id === "vol-1" && vols[0].durability === "durable" && got.sizeGb === 20);
+  await Machine.create(
+    {
+      image: "alpine",
+      filesystems: [{ name: "project", mountPath: "/work" }, { name: "notes", mountPath: "/notes", readOnly: true }],
+      volumes: [{ name: "pgdata", mountPath: "/data" }],
+    },
+    cloud,
+  );
+  check(
+    "cloud create mounts filesystems and attaches volumes",
+    JSON.stringify(seen.createBody?.remoteMounts) === JSON.stringify([
+      { source: "fs://project", mountPath: "/work", readonly: false },
+      { source: "fs://notes", mountPath: "/notes", readonly: true },
+    ]) && JSON.stringify(seen.createBody?.mounts) === JSON.stringify([{ volume: "pgdata", mountPath: "/data", readonly: false }]),
+    JSON.stringify(seen.createBody),
+  );
+  for (const local of [
+    { filesystems: [{ name: "project", mountPath: "/work" }] },
+    { volumes: [{ name: "pgdata", mountPath: "/data" }] },
+  ]) {
+    const error = await Machine.create({ image: "alpine", ...local }, { target: "local" }).catch((e) => e);
+    check(`local ${Object.keys(local)[0]} are refused as NotSupported`, error instanceof NotSupportedError, String(error));
+  }
 
   // ---- platform surface Gini patched into 1.22.1 ----
   let viaHook = 0;

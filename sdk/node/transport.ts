@@ -39,6 +39,10 @@ import type {
   CacheDiskInfo,
   CacheDiskRef,
   CreateCacheDiskOptions,
+  CreateFilesystemOptions,
+  CreateVolumeOptions,
+  FilesystemInfo,
+  VolumeInfo,
   CredentialSpec,
   PublishedCacheDisk,
   MachineResources,
@@ -456,6 +460,14 @@ export function toNativeConfig(
     throw new NotSupportedError(
       "cacheDisk is cloud-only for now; locally, pass the base with `smolvm machine create --cache-disk`.",
     );
+  }
+  if (config.filesystems?.length) {
+    throw new NotSupportedError(
+      "filesystems are cloud-only; locally, open one with `smol fs mount` and pass the folder in mounts.",
+    );
+  }
+  if (config.volumes?.length) {
+    throw new NotSupportedError("volumes are cloud-only.");
   }
   const network = resolveNetwork(config);
   const hasAllowList =
@@ -1267,9 +1279,11 @@ async function cloudFetch<T = unknown>(
     signal?: AbortSignal | undefined;
     /** A POST that is safe to send twice (start, stop, resume). */
     idempotent?: boolean;
+    /** Never send this again, whatever the failure. */
+    once?: boolean;
   } = {},
 ): Promise<T> {
-  const retries = Math.max(0, conn.maxRetries ?? DEFAULT_CLOUD_RETRIES);
+  const retries = opts.once ? 0 : Math.max(0, conn.maxRetries ?? DEFAULT_CLOUD_RETRIES);
   for (let attempt = 0; ; attempt++) {
     try {
       return await cloudFetchOnce<T>(conn, method, path, opts);
@@ -2768,14 +2782,14 @@ export async function makeTransport(
     }
     // Host bind-mounts are a local-only concept: a remote machine has no host
     // filesystem to bind. The cloud API has no field for them, so rather than
-    // silently dropping them, reject up front. (Cloud persistent storage is a
-    // separate, volume-based feature, not host mounts.) Published ports, by
+    // silently dropping them, reject up front. (Cloud persistent storage is
+    // `filesystems` and `volumes`, not host mounts.) Published ports, by
     // contrast, ARE a cloud feature — the control plane allocates a node host
     // port for each guest port and routes ingress to it.
     if (config.mounts?.length) {
       throw new NotSupportedError(
         "host mounts are local-only and are not applied on the cloud target; " +
-          "use cloud volumes for persistent storage instead.",
+          "use filesystems or volumes for persistent storage instead.",
       );
     }
     const baseUrl = (
@@ -2836,6 +2850,24 @@ export async function makeTransport(
         ? { credentials: config.credentials.map((c) => c.name) }
         : {}),
       ...(config.cacheDisk ? { cacheDisk: cacheDiskBody(config.cacheDisk) } : {}),
+      ...(config.filesystems?.length
+        ? {
+            remoteMounts: config.filesystems.map((f) => ({
+              source: `fs://${f.name}`,
+              mountPath: f.mountPath,
+              readonly: f.readOnly ?? false,
+            })),
+          }
+        : {}),
+      ...(config.volumes?.length
+        ? {
+            mounts: config.volumes.map((v) => ({
+              volume: v.name,
+              mountPath: v.mountPath,
+              readonly: v.readOnly ?? false,
+            })),
+          }
+        : {}),
       autoStopSeconds: config.autoStopSeconds ?? null,
       ttlSeconds: config.ttlSeconds ?? null,
       // Forkable is a CREATE-time property: the control plane persists it and the
@@ -3333,6 +3365,68 @@ export async function deleteCacheDisk(idOrName: string, conn: ConnectOptions = {
     cloudConnFor(conn, "CacheDisk.delete"),
     "DELETE",
     `/v1/cache-disks/${encodeURIComponent(idOrName)}`,
+  );
+}
+
+/** Create an empty filesystem. Cloud only. */
+export async function createFilesystem(
+  options: CreateFilesystemOptions,
+  conn: ConnectOptions = {},
+): Promise<void> {
+  await cloudFetch<unknown>(cloudConnFor(conn, "Filesystem.create"), "POST", "/v1/filesystems", {
+    json: { name: options.name, shared: !options.singleWriter },
+  });
+}
+
+/** Every filesystem in the account. Cloud only. */
+export function listFilesystems(conn: ConnectOptions = {}): Promise<FilesystemInfo[]> {
+  return cloudFetch<FilesystemInfo[]>(cloudConnFor(conn, "Filesystem.list"), "GET", "/v1/filesystems");
+}
+
+/** Delete a filesystem and its files. Cloud only. */
+export async function deleteFilesystem(
+  name: string,
+  options: { force?: boolean } = {},
+  conn: ConnectOptions = {},
+): Promise<void> {
+  // Once: a repeat could delete a filesystem made again under the name.
+  await cloudFetch<unknown>(
+    cloudConnFor(conn, "Filesystem.delete"),
+    "DELETE",
+    `/v1/filesystems/${encodeURIComponent(name)}${options.force ? "?force=true" : ""}`,
+    { once: true },
+  );
+}
+
+/** Create an empty volume. Cloud only. */
+export function createVolume(options: CreateVolumeOptions, conn: ConnectOptions = {}): Promise<VolumeInfo> {
+  return cloudFetch<VolumeInfo>(cloudConnFor(conn, "Volume.create"), "POST", "/v1/volumes", {
+    // Named, so a service without durable volumes refuses rather than handing
+    // back one that is lost with its host.
+    json: { name: options.name, sizeGb: options.sizeGb, backend: "mighty" },
+  });
+}
+
+/** Every volume in the account. Cloud only. */
+export function listVolumes(conn: ConnectOptions = {}): Promise<VolumeInfo[]> {
+  return cloudFetch<VolumeInfo[]>(cloudConnFor(conn, "Volume.list"), "GET", "/v1/volumes");
+}
+
+/** One volume by id. Cloud only. */
+export function getVolume(id: string, conn: ConnectOptions = {}): Promise<VolumeInfo> {
+  return cloudFetch<VolumeInfo>(
+    cloudConnFor(conn, "Volume.get"),
+    "GET",
+    `/v1/volumes/${encodeURIComponent(id)}`,
+  );
+}
+
+/** Delete a volume and its data by id. Cloud only. */
+export async function deleteVolume(id: string, conn: ConnectOptions = {}): Promise<void> {
+  await cloudFetch<unknown>(
+    cloudConnFor(conn, "Volume.delete"),
+    "DELETE",
+    `/v1/volumes/${encodeURIComponent(id)}`,
   );
 }
 
