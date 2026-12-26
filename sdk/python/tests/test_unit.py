@@ -573,6 +573,15 @@ def test_native_config_forwards_image_workload_env_and_workdir():
     assert native["workdir"] == "/workspace"
 
 
+def test_a_string_command_is_refused_instead_of_run_one_character_per_argument():
+    try:
+        MachineConfig(image="python:3.12", command="python3 -m http.server")
+    except ValueError as e:
+        assert "list" in str(e)
+    else:
+        raise AssertionError("a string command was accepted")
+
+
 def test_native_config_forwards_staged_mount_mode():
     cfg = MachineConfig(
         mounts=[MountSpec(source="/host/work", target="/work", staged=True)]

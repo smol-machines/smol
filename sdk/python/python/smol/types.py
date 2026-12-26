@@ -219,8 +219,10 @@ class MachineConfig:
             self.forkable = self.branchable
         elif self.checkpoint:
             self.forkable = True
+        # A str would pass the per-element check one character at a time.
         if self.command is not None and (
-            not self.command
+            isinstance(self.command, str)
+            or not self.command
             or any(not isinstance(arg, str) or not arg for arg in self.command)
         ):
             raise ValueError("command must be a non-empty list of non-empty strings")
