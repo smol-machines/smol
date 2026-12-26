@@ -1,8 +1,7 @@
 //! smol file down — stop the machine started by `smol file up`.
 
 use clap::Args;
-use smolvm::agent::AgentManager;
-use smolvm::config::{RecordState, SmolvmConfig};
+use smolvm::config::SmolvmConfig;
 use std::path::PathBuf;
 
 #[derive(Args, Debug)]
@@ -17,35 +16,19 @@ impl DownCmd {
         // Derive machine name from directory name (same as `up`)
         let name = super::common::name_from_cwd()?;
 
-        let mut config = SmolvmConfig::load()?;
-
-        match config.get_vm(&name) {
-            Some(record) => {
-                if record.actual_state() != RecordState::Running {
-                    println!("Machine '{}' is not running", name);
-                    return Ok(());
-                }
-
-                println!("Stopping machine '{}'...", name);
-                let manager = AgentManager::for_vm(&name)?;
-                manager.stop()?;
-
-                config.update_vm(&name, |r| {
-                    r.state = RecordState::Stopped;
-                    r.pid = None;
-                    r.pid_start_time = None;
-                });
-
-                println!("Stopped machine: {}", name);
-            }
-            None => {
-                println!(
-                    "No machine '{}' found (was it started with 'smol file up'?)",
-                    name
-                );
-            }
+        if SmolvmConfig::load()?.get_vm(&name).is_none() {
+            println!(
+                "No machine '{}' found (was it started with 'smol file up'?)",
+                name
+            );
+            return Ok(());
         }
-
-        Ok(())
+        // `machine stop`'s path, which syncs `:staged` mounts back to the host first.
+        super::stop::StopCmd {
+            name: Some(name),
+            cloud: false,
+            local: true,
+        }
+        .run()
     }
 }
