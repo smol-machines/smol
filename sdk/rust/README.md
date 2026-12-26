@@ -432,6 +432,39 @@ Locally it needs engine 1.36.1 or newer, and methods stay as set at create.
 On the cloud a value belongs to your account's credential of that name, so
 updating it reaches every machine bound to it.
 
+## Filesystems and volumes (cloud)
+
+A filesystem holds files that many machines and computers can read and write at
+the same time. Each one sees what the others write a few seconds later.
+
+```rust
+use smolmachines::{ConnectOptions, Filesystem, FilesystemMount, Machine};
+
+let cloud = ConnectOptions::cloud();
+Filesystem::create(&cloud, "project")?;
+let m = Machine::builder("dev")
+    .image("rust:1.90")
+    .filesystem(FilesystemMount::new("project", "/work"))
+    .create_with(&cloud)?;
+```
+
+Add `.read_only()` where files should only be read. A machine with a filesystem
+needs open network access and cannot be branched or paused. `smol fs` opens the same
+files on your computer.
+
+A volume is a disk for one machine at a time, such as a database's. It is kept when
+the machine is deleted.
+
+```rust
+use smolmachines::{Volume, VolumeMount};
+
+Volume::create(&cloud, "pgdata", 20)?;
+let db = Machine::builder("db")
+    .image("postgres:17")
+    .volume(VolumeMount::new("pgdata", "/var/lib/postgresql"))
+    .create_with(&cloud)?;
+```
+
 ## Cache disks (cloud)
 
 A cache disk is a disk image many machines start from, each through its own

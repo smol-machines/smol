@@ -278,6 +278,11 @@ type MachineConfig struct {
 	Image string
 	// Mounts are host directories to mount. Local only.
 	Mounts []MountSpec
+	// Filesystems of your account to mount. Cloud only; the machine needs open
+	// network access and cannot be branched or paused. See CreateFilesystem.
+	Filesystems []FilesystemMount
+	// Volumes of your account to attach. Cloud only. See CreateVolume.
+	Volumes []VolumeMount
 	// Ports to publish. On the cloud the guest port is published and the
 	// control plane allocates the host port.
 	Ports []PortSpec

@@ -26,9 +26,16 @@ from .transport import (
     delete_machine_transport,
     open_transport,
     create_cache_disk,
+    create_filesystem,
+    create_volume,
     delete_cache_disk,
+    delete_filesystem,
+    delete_volume,
     get_cache_disk,
+    get_volume,
     list_cache_disks,
+    list_filesystems,
+    list_volumes,
     delete_checkpoint_transport,
     list_machines_transport,
     make_transport,
@@ -44,6 +51,8 @@ from .types import (
     MachineSummary,
     CacheDiskInfo,
     CacheDiskRef,
+    FilesystemInfo,
+    VolumeInfo,
     ConnectOptions,
     PublishedCacheDisk,
     ExecOptions,
@@ -994,3 +1003,71 @@ class CacheDisk:
     def delete(id_or_name: str, conn: Optional[ConnectOptions] = None) -> None:
         """Delete a cache disk and all its versions; refused while a machine uses it."""
         delete_cache_disk(id_or_name, conn)
+
+
+class Filesystem:
+    """Filesystems: files that many cloud machines and computers can read and
+    write at the same time (cloud target).
+
+    .. code-block:: python
+
+        Filesystem.create("project")
+        m = Machine.create(
+            MachineConfig(image="python:3.12", filesystems=[FilesystemMount("project", "/work")]), conn
+        )
+
+    Each machine sees what the others write a few seconds later. ``smol fs``
+    opens the same files on a computer.
+    """
+
+    @staticmethod
+    def create(name: str, single_writer: bool = False, conn: Optional[ConnectOptions] = None) -> None:
+        """Create an empty filesystem. With ``single_writer`` one machine or
+        computer writes at a time; that cannot be changed later."""
+        create_filesystem(name, single_writer, conn)
+
+    @staticmethod
+    def list(conn: Optional[ConnectOptions] = None) -> list[FilesystemInfo]:
+        """Every filesystem in the account."""
+        return list_filesystems(conn)
+
+    @staticmethod
+    def delete(name: str, force: bool = False, conn: Optional[ConnectOptions] = None) -> None:
+        """Delete a filesystem and its files. Refused while something is
+        writing to it, unless ``force``."""
+        delete_filesystem(name, force, conn)
+
+
+class Volume:
+    """Volumes: disks that outlive the machine they are attached to, used by
+    one machine at a time (cloud target). To share files between machines use
+    a :class:`Filesystem`.
+
+    .. code-block:: python
+
+        Volume.create("pgdata", size_gb=20)
+        m = Machine.create(
+            MachineConfig(image="postgres:17", volumes=[VolumeMount("pgdata", "/var/lib/postgresql")]), conn
+        )
+    """
+
+    @staticmethod
+    def create(name: str, size_gb: int, conn: Optional[ConnectOptions] = None) -> VolumeInfo:
+        """Create an empty volume."""
+        return create_volume(name, size_gb, conn)
+
+    @staticmethod
+    def list(conn: Optional[ConnectOptions] = None) -> list[VolumeInfo]:
+        """Every volume in the account."""
+        return list_volumes(conn)
+
+    @staticmethod
+    def get(volume_id: str, conn: Optional[ConnectOptions] = None) -> VolumeInfo:
+        """One volume by id."""
+        return get_volume(volume_id, conn)
+
+    @staticmethod
+    def delete(volume_id: str, conn: Optional[ConnectOptions] = None) -> None:
+        """Delete a volume and its data. Takes the id, not the name, so a
+        name used again cannot delete the wrong one."""
+        delete_volume(volume_id, conn)

@@ -156,6 +156,34 @@ err = m.UpdateCredentialValues(ctx, map[string]string{"notion": rotatedKey})
   bound to it.
 - `SetCredentials` replaces the whole set: a binding left out is removed.
 
+### Filesystems and volumes (cloud)
+
+A filesystem holds files that many machines and computers can read and write at
+the same time. Each one sees what the others write a few seconds later.
+
+```go
+err := smol.CreateFilesystem(ctx, "project", nil, smol.CreateFilesystemOptions{})
+m, err := smol.Create(ctx, smol.MachineConfig{
+	Image:       "golang:1.25",
+	Filesystems: []smol.FilesystemMount{{Name: "project", MountPath: "/work"}},
+}, nil)
+```
+
+Set `ReadOnly` where files should only be read. A machine with a filesystem needs
+open network access and cannot be branched or paused. `smol fs` opens the same files
+on your computer.
+
+A volume is a disk for one machine at a time, such as a database's. It is kept when
+the machine is deleted.
+
+```go
+_, err = smol.CreateVolume(ctx, "pgdata", 20, nil)
+db, err := smol.Create(ctx, smol.MachineConfig{
+	Image:   "postgres:17",
+	Volumes: []smol.VolumeMount{{Name: "pgdata", MountPath: "/var/lib/postgresql"}},
+}, nil)
+```
+
 ### Machines that outlive the process (local)
 
 A local machine is tied to the process that made it: the engine reaps its VM

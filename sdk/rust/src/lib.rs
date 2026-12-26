@@ -139,21 +139,22 @@ mod windows_host;
 pub use assets::{configure_runtime_assets, RuntimeAssets};
 pub use availability::local_availability;
 pub use config::{
-    Credential, DiskDurability, EgressInterceptor, MachineBuilder, MachineConfig, Mount,
-    NetworkBackend, NetworkPolicy, Port, Resources,
+    Credential, DiskDurability, EgressInterceptor, FilesystemMount, MachineBuilder, MachineConfig,
+    Mount, NetworkBackend, NetworkPolicy, Port, Resources, VolumeMount,
 };
 pub use connect::{ConnectOptions, Target};
 pub use error::{Error, ErrorKind, Result};
 pub use exec::{ExecEvent, ExecOptions, ExecResult, ExecStream, KillHandle};
 pub use machine::{
     list_cloud_machines, BranchOptions, CacheDisk, Checkpoint, CheckpointOptions, CheckpointResult,
-    CloudCheckpoint, CostBreakdown, ImageInfo, Machine, MachineResources, MachineState,
+    CloudCheckpoint, CostBreakdown, Filesystem, ImageInfo, Machine, MachineResources, MachineState,
     MachineSummary, PackOptions, PortEndpoint, Resize, ShareLink, SshConnection, UsageReport,
-    UsageTotals,
+    UsageTotals, Volume,
 };
+pub use smol_cloud::filesystem::FilesystemVolume as FilesystemInfo;
 pub use smol_cloud::types::{
     CacheDisk as CacheDiskInfo, CacheDiskVersion, MachineCacheDisk as CacheDiskRef, MachineMetrics,
-    PublishedCacheDisk,
+    MachineVolume as VolumeInfo, PublishedCacheDisk,
 };
 pub use transport::ReadyOptions;
 pub use tunnel::{Tunnel, TunnelStream, TunnelTarget};

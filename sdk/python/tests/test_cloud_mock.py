@@ -45,6 +45,11 @@ def cache_disk_info(version: int) -> dict:
     }
 
 
+def volume_info() -> dict:
+    return {"id": "vol-1", "name": "pgdata", "nodeId": "", "sizeGb": 20, "status": "available",
+            "createdAt": "2026-12-26T00:00:00Z", "durability": "durable"}
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *a):  # silence
         pass
@@ -146,6 +151,11 @@ class Handler(BaseHTTPRequestHandler):
                 503, "machine_interrupted",
                 "exec failed: the machine stopped or became unreachable while the command was running", "2",
             )
+        if self.path in ("/v1/filesystems", "/v1/volumes"):
+            captured[self.path] = json.loads(self._read() or b"{}")
+            if self.path == "/v1/filesystems":
+                return self._send(201)  # the control plane answers with no body
+            return self._send(200, json.dumps(volume_info()).encode())
         if self.path == "/v1/cache-disks":
             captured["cache_disk_create"] = json.loads(self._read() or b"{}")
             return self._send(201, json.dumps(cache_disk_info(0)).encode())
@@ -363,6 +373,13 @@ class Handler(BaseHTTPRequestHandler):
         if self.path.startswith(f"/v1/machines/{MACHINE_ID}/logs"):
             captured["logs_path"] = self.path
             return self._send(200, b"boot ok\nserving\n", ctype="text/plain; charset=utf-8")
+        if self.path == "/v1/filesystems":
+            return self._send(200, json.dumps([
+                {"name": "project", "storedBytes": 42, "retentionDays": 30, "shared": True}]).encode())
+        if self.path == "/v1/volumes":
+            return self._send(200, json.dumps([volume_info()]).encode())
+        if self.path == "/v1/volumes/vol-1":
+            return self._send(200, json.dumps(volume_info()).encode())
         if self.path == "/v1/cache-disks":
             return self._send(200, json.dumps({"cacheDisks": [cache_disk_info(0)]}).encode())
         if self.path.startswith("/v1/cache-disks/"):
@@ -471,6 +488,12 @@ class Handler(BaseHTTPRequestHandler):
         captured["hits"].append(f"DELETE {self.path}")
         if not self._auth_ok():
             return self._send(401, b"bad token")
+        if self.path == "/v1/filesystems/busy":
+            return self._problem(503, "unavailable", "try again", "0")
+        if self.path.startswith("/v1/filesystems/"):
+            return self._send(202)
+        if self.path == "/v1/volumes/vol-1":
+            return self._send(204)
         if self.path.startswith("/v1/cache-disks/"):
             captured["cache_disk_delete"] = self.path[len("/v1/cache-disks/"):]
             return self._send(204)
@@ -1030,6 +1053,52 @@ def main() -> int:
         except Exception as e:  # noqa: BLE001 - report what was raised instead
             print("   local raised", type(e).__name__, e)
         check("a local cache_disk is refused as NotSupported", local_refused)
+
+        # Filesystems and volumes: the account API, and a machine that has both.
+        from smol import Filesystem, FilesystemMount, Volume, VolumeMount
+
+        check("Filesystem.create makes one many can write",
+              Filesystem.create("project", conn=cloud) is None
+              and captured["/v1/filesystems"] == {"name": "project", "shared": True})
+        Filesystem.create("notes", single_writer=True, conn=cloud)
+        check("a single-writer filesystem is asked for",
+              captured["/v1/filesystems"] == {"name": "notes", "shared": False})
+        fs = Filesystem.list(cloud)[0]
+        check("Filesystem.list", (fs.name, fs.stored_bytes, fs.retention_days, fs.shared) == ("project", 42, 30, True))
+        Filesystem.delete("project", conn=cloud)
+        Filesystem.delete("project", force=True, conn=cloud)
+        check("Filesystem.delete forces only when asked",
+              captured["hits"][-2:] == ["DELETE /v1/filesystems/project", "DELETE /v1/filesystems/project?force=true"])
+        try:
+            Filesystem.delete("busy", conn=cloud)
+        except SmolError:
+            pass
+        check("a failed filesystem delete is not sent again", captured["hits"].count("DELETE /v1/filesystems/busy") == 1)
+        vol = Volume.create("pgdata", size_gb=20, conn=cloud)
+        check("Volume.create asks for the durable store",
+              captured["/v1/volumes"] == {"name": "pgdata", "sizeGb": 20, "backend": "mighty"}
+              and (vol.id, vol.durability, vol.machine_id) == ("vol-1", "durable", None))
+        check("Volume.list and get", Volume.list(cloud) == [vol] and Volume.get("vol-1", cloud) == vol)
+        Volume.delete("vol-1", cloud)
+        check("Volume.delete addresses by id", captured["hits"][-1] == "DELETE /v1/volumes/vol-1")
+        Machine.create(MachineConfig(
+            image="alpine:3.20",
+            filesystems=[FilesystemMount("project", "/work"), FilesystemMount("notes", "/notes", read_only=True)],
+            volumes=[VolumeMount("pgdata", "/data")],
+        ), cloud)
+        check("cloud create mounts filesystems", captured["create_body"].get("remoteMounts") == [
+            {"source": "fs://project", "mountPath": "/work", "readonly": False},
+            {"source": "fs://notes", "mountPath": "/notes", "readonly": True},
+        ], str(captured["create_body"]))
+        check("cloud create attaches volumes", captured["create_body"].get("mounts") == [
+            {"volume": "pgdata", "mountPath": "/data", "readonly": False}], str(captured["create_body"]))
+        for field, mount in (("filesystems", FilesystemMount("project", "/work")), ("volumes", VolumeMount("pgdata", "/data"))):
+            refused = False
+            try:
+                Machine.create(MachineConfig(image="alpine:3.20", **{field: [mount]}), ConnectOptions(target="local"))
+            except _NSE:
+                refused = True
+            check(f"local {field} are refused as NotSupported", refused)
 
         # ---- platform surface a customer patched into the Node SDK ----
         Machine.probe(cloud)

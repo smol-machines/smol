@@ -199,6 +199,12 @@ class MachineConfig:
     """Start from a published version of one of your cache disks, mounted at
     its mount path (or ``mount_path``) through the machine's own copy-on-write
     layer. Cloud only. See :class:`smol.CacheDisk`."""
+    filesystems: Optional[list["FilesystemMount"]] = None
+    """Filesystems of your account to mount. Cloud only; the machine needs open
+    network access and cannot be branched or paused. See
+    :class:`smol.Filesystem`."""
+    volumes: Optional[list["VolumeMount"]] = None
+    """Volumes of your account to attach. Cloud only. See :class:`smol.Volume`."""
     workdir: Optional[str] = None
     """Working directory for the image workload, set at create. Overrides the
     image's own workdir."""
@@ -461,6 +467,54 @@ class PortEndpoint:
     """``wss://…/v1/machines/:id/connect/:port[/path]`` — for WebSocket upgrades."""
     headers: dict
     """Headers to send (the tenant Bearer token)."""
+
+
+@dataclass
+class FilesystemMount:
+    """A filesystem of your account mounted in a cloud machine."""
+
+    name: str
+    mount_path: str
+    """Absolute path inside the machine."""
+    read_only: bool = False
+
+
+@dataclass
+class FilesystemInfo:
+    """A filesystem: files many machines and computers can use at once."""
+
+    name: str
+    stored_bytes: int
+    """Bytes stored, earlier versions included."""
+    retention_days: int
+    """Days earlier versions are kept; 0 keeps them all."""
+    shared: bool
+    """Whether many can write at once. Otherwise one does at a time."""
+
+
+@dataclass
+class VolumeMount:
+    """A volume of your account attached to a cloud machine."""
+
+    name: str
+    mount_path: str
+    """Absolute path inside the machine."""
+    read_only: bool = False
+
+
+@dataclass
+class VolumeInfo:
+    """A volume: a disk one machine uses at a time, kept when it is deleted."""
+
+    id: str
+    name: str
+    size_gb: int
+    status: str
+    durability: str
+    """``durable``, or ``ephemeral`` for one lost with the host it is on."""
+    created_at: str
+    machine_id: Optional[str] = None
+    """The machine whose own disk this is; ``None`` for one created by name."""
 
 
 @dataclass

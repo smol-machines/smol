@@ -368,6 +368,38 @@ await machine.updateCredentialValues({ notion: rotatedKey });
 On the cloud a value belongs to your account's credential of that name, so
 updating it reaches every machine bound to it.
 
+## Filesystems and volumes (cloud)
+
+A filesystem holds files that many machines and computers can read and write at
+the same time. Each one sees what the others write a few seconds later.
+
+```ts
+import { Filesystem, Machine } from "smolmachines";
+
+await Filesystem.create({ name: "project" });
+const m = await Machine.create({
+  image: "node:22",
+  filesystems: [{ name: "project", mountPath: "/work" }],
+});
+```
+
+Pass `readOnly: true` where files should only be read. A machine with a filesystem
+needs open network access and cannot be branched or paused. `smol fs` opens the same
+files on your computer.
+
+A volume is a disk for one machine at a time, such as a database's. It is kept when
+the machine is deleted.
+
+```ts
+import { Volume } from "smolmachines";
+
+await Volume.create({ name: "pgdata", sizeGb: 20 });
+const db = await Machine.create({
+  image: "postgres:17",
+  volumes: [{ name: "pgdata", mountPath: "/var/lib/postgresql" }],
+});
+```
+
 ## Cache disks (cloud)
 
 A cache disk is a disk image many machines start from, each through its own
