@@ -236,7 +236,7 @@ jobs:
           PYTHONPATH: python
         run: |
           python -m venv "$RUNNER_TEMP/harbor"
-          "$RUNNER_TEMP/harbor/bin/pip" install 'harbor>=0.22,<0.29' pytest pytest-asyncio
+          "$RUNNER_TEMP/harbor/bin/pip" install 'harbor>=0.22,<0.32' pytest pytest-asyncio
           "$RUNNER_TEMP/harbor/bin/python" -m pytest -q tests/test_harbor_adapter.py
       - name: Adapter contract · Ray Sandboxes
         if: ${{ !cancelled() }}
