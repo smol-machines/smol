@@ -1,17 +1,23 @@
 """Use smol as a `verifiers` runtime — the RL rollout execution backend.
 
 `verifiers` (Prime Intellect) decomposes an RL environment into a *taskset*, a
-*harness*, and a *runtime*: the runtime is *where* a rollout's code executes, behind
-a small ``start``/``run``/``read``/``write``/``teardown`` contract, with the
-framework guaranteeing each rollout gets an isolated runtime. ``SmolRuntime`` is an
-implementation of that contract backed by smol microVMs.
+*harness*, and a *runtime*: the runtime is *where* a rollout's code executes, and the
+framework provisions an isolated one per rollout. :class:`SmolRuntime` is a runtime
+backend that runs each rollout in its own smol microVM.
 
-Point a verifiers env at it in place of the Docker/Prime/Modal runtimes::
+Select it from an env's config by import path::
 
-    from smol.verifiers import SmolRuntime, SmolConfig
+    [env.agent.runtime]
+    type = "custom"
+    import_path = "smol.verifiers.SmolRuntime"
+    image = "python:3.12-slim"
+    target = "cloud"                  # or "local"
 
-    runtime = SmolRuntime(SmolConfig(image="python:3.12-slim"))
-    # ...verifiers drives runtime.start() / run() / read() / write() / teardown()
+or from Python, wherever verifiers takes a runtime config::
+
+    from smol.verifiers import SmolConfig
+
+    SmolConfig(image="python:3.12-slim", target="local")
 
 **Fork mode (the smol edge).** Point ``golden`` at a *running, forkable* smol golden
 and every rollout is a copy-on-write clone of it — sub-second, dense (clones share
@@ -19,26 +25,30 @@ the golden's RAM/disk), and starting from the exact same prepared state::
 
     SmolConfig(golden="mach-…")   # each rollout = one fork of the golden
 
-Requires ``verifiers`` (``pip install verifiers``) and the ``smolmachines`` SDK.
-Only the pure config->resources mapping is importable without verifiers; the
-runtime class is defined only when verifiers is present.
+A running command takes no stdin, so harnesses that talk to their agent over stdin
+(verifiers' ACP harnesses, such as ``codex`` and ``claude_code``) fail with an error
+that says so. Harnesses that run a program to completion (``null``, ``bash``) work.
+
+Requires ``verifiers`` 0.4.1 or later, below 0.6: ``pip install smolmachines[verifiers]``.
+Only the pure config->resources mapping is importable without it.
 """
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
+import logging
+import posixpath
+import shlex
+import threading
 import uuid
-from typing import Any, ClassVar, Optional
+from typing import Any, AsyncIterator, Callable, ClassVar, Literal, Optional
 
-from .async_machine import AsyncMachine
+from .errors import NotSupportedError, SmolError
+from .machine import Machine
 from .types import ConnectOptions, ExecOptions, MachineConfig, ResourceSpec
 
-try:
-    from pydantic_config import BaseConfig
-    from verifiers.v1.runtimes.base import BaseRuntimeInfo, ProgramResult, Runtime
-
-    _HAS_VERIFIERS = True
-except ImportError:  # pragma: no cover - exercised only where verifiers is absent
-    _HAS_VERIFIERS = False
+logger = logging.getLogger(__name__)
 
 
 def _resources(
@@ -64,17 +74,40 @@ def _resources(
     )
 
 
-if _HAS_VERIFIERS:
+try:
+    from verifiers.v1.configs.runtime import CustomRuntimeConfig
+    from verifiers.v1.errors import SandboxError
+    from verifiers.v1.runtimes.backends.custom import CustomRuntimeInfo
+    from verifiers.v1.runtimes.base import RuntimeBackend, RuntimeProcess
+    from verifiers.v1.utils.aio import run_shielded
+except ImportError as _error:
+    _cause = _error
 
-    from typing import Literal
+    def __getattr__(name: str) -> Any:
+        if name not in ("SmolConfig", "SmolRuntime"):
+            raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+        from importlib import metadata
 
-    class SmolConfig(BaseConfig):
+        try:
+            found = f"verifiers {metadata.version('verifiers')} is installed"
+        except metadata.PackageNotFoundError:
+            found = "verifiers is not installed"
+        raise ImportError(
+            f"{name} works with verifiers >=0.4.1,<0.6, but {found} ({_cause}): "
+            "pip install 'smolmachines[verifiers]'"
+        ) from _cause
+
+else:
+
+    class SmolConfig(CustomRuntimeConfig):
         """Configuration for a :class:`SmolRuntime` (mirrors the other verifiers
         runtime configs; units follow ``TaskData.resources``)."""
 
-        type: Literal["smol"] = "smol"
+        import_path: str = "smol.verifiers.SmolRuntime"
         image: str = "python:3.11-slim"
         workdir: Optional[str] = None
+        """Where commands run and relative paths resolve, created if missing. ``None``
+        uses the task's workdir, or the image's."""
         network_access: bool = True
         cpu: float = 1.0
         """CPU cores."""
@@ -92,97 +125,179 @@ if _HAS_VERIFIERS:
         allow_cidrs: Optional[list[str]] = None
         """smol extra: scope egress to these CIDR ranges."""
 
-    class SmolRuntimeInfo(SmolConfig, BaseRuntimeInfo):
-        pass
+    # verifiers times rollouts itself, and the cloud ends a command with no timeout at 10 minutes.
+    _EXEC_TIMEOUT_S = 7 * 24 * 3600
 
-    class SmolRuntime(Runtime):
+    async def _sdk(call: Callable[..., Any], *args: Any) -> Any:
+        """Run a blocking SDK call off the event loop, raising what verifiers
+        attributes to the runtime rather than to the task or harness."""
+        try:
+            return await asyncio.to_thread(call, *args)
+        except SmolError as error:
+            raise SandboxError(f"smol: {error}") from error
+
+    async def _chunks(queue: "asyncio.Queue[bytes | None]") -> AsyncIterator[bytes]:
+        while (data := await queue.get()) is not None:
+            yield data
+
+    class SmolProcess(RuntimeProcess):
+        """A running command. A thread of its own follows the output, so long commands
+        cannot use up the pool that the SDK calls stopping them need."""
+
+        def __init__(self, stream: Any) -> None:
+            self._stream = stream
+            self._loop = asyncio.get_running_loop()
+            self._ended = asyncio.Event()
+            # What `wait` gives when the stream stops without an exit code.
+            self._result: "int | SandboxError" = SandboxError("smol: the command ended without an exit code")
+            self._out: "asyncio.Queue[bytes | None]" = asyncio.Queue()
+            self._err: "asyncio.Queue[bytes | None]" = asyncio.Queue()
+            self.stdout, self.stderr = _chunks(self._out), _chunks(self._err)
+            threading.Thread(target=self._follow, daemon=True).start()
+
+        def _follow(self) -> None:
+            result: "int | SandboxError | None" = None
+            # A closed loop has nobody left to tell.
+            with contextlib.suppress(RuntimeError):
+                try:
+                    for event in self._stream:
+                        if event["kind"] == "error" or event.get("lost"):
+                            result = SandboxError(f"smol: {event.get('message') or event['data']}")
+                        elif event["kind"] == "exit":
+                            result = event["exit_code"] if result is None else result
+                        else:
+                            queue = self._out if event["kind"] == "stdout" else self._err
+                            self._loop.call_soon_threadsafe(queue.put_nowait, event["data"].encode())
+                except Exception as error:  # noqa: BLE001 - reported by `wait`
+                    result = SandboxError(f"smol: {error}")
+                self._loop.call_soon_threadsafe(self._end, result)
+
+        def _end(self, result: "int | SandboxError | None" = None) -> None:
+            if not self._ended.is_set():
+                if result is not None:
+                    self._result = result
+                self._ended.set()
+                self._out.put_nowait(None)
+                self._err.put_nowait(None)
+
+        async def write(self, data: bytes) -> None:
+            raise NotSupportedError(
+                "a command in a smol machine takes no stdin while it runs, so a harness that "
+                "talks to its agent over stdin (an ACP harness) cannot use this runtime"
+            )
+
+        async def wait(self) -> int:
+            await self._ended.wait()
+            if isinstance(self._result, SandboxError):
+                raise self._result
+            return self._result
+
+        async def poll(self) -> "int | None":
+            return await self.wait() if self._ended.is_set() else None
+
+        async def kill(self) -> None:
+            if not self._ended.is_set():
+                self._result = 137
+                await _sdk(self._stream.kill)
+                self._end()
+
+        # The SDK has one way to stop a command.
+        terminate = kill
+
+    class SmolRuntime(RuntimeBackend):
         """A verifiers runtime that executes each rollout in an isolated smol
         microVM — a fresh machine, or a CoW fork of a golden when ``golden`` is set.
         """
 
-        is_local: ClassVar[bool] = False
+        config_class = SmolConfig
+        SUPPORTS_TASK_IMAGES: ClassVar[bool] = True
 
-        def __init__(self, config: "SmolConfig | None" = None, name: str | None = None) -> None:
+        def __init__(self, config: "SmolConfig | None" = None, name: "str | None" = None) -> None:
             super().__init__(name)
             self.config = config or SmolConfig()
-            self.info = SmolRuntimeInfo(**self.config.model_dump())
-            self._connect = ConnectOptions(target=self.config.target)
-            self._machine: AsyncMachine | None = None
+            self.info = CustomRuntimeInfo(**self.config.model_dump())
+            self._machine: "Machine | None" = None
+            self._workdir = "/"
 
         async def start(self) -> None:
-            if self.config.golden:
+            # Shielded: a cancelled create still makes the machine, and would lose its handle.
+            await run_shielded(_sdk(self._boot))
+
+        def _boot(self) -> None:
+            config = self.config
+            conn = ConnectOptions(target=config.target)
+            if config.golden:
                 # Fork mode: one CoW clone of the prepared golden per rollout.
-                golden = await AsyncMachine.connect(self.config.golden, self._connect)
-                self._machine = await golden.fork(f"vf-{uuid.uuid4().hex[:12]}")
+                golden = Machine.connect(config.golden, conn)
+                self._machine = golden.branch(f"vf-{uuid.uuid4().hex[:12]}")
             else:
-                self._machine = await AsyncMachine.create(
+                self._machine = Machine.create(
                     MachineConfig(
-                        image=self.config.image,
-                        workdir=self.config.workdir,
-                        forkable=self.config.forkable,
+                        image=config.image,
+                        workdir=config.workdir,
+                        forkable=config.forkable,
                         resources=_resources(
-                            self.config.cpu,
-                            self.config.memory,
-                            self.config.disk,
-                            self.config.network_access,
-                            self.config.allow_hosts,
-                            self.config.allow_cidrs,
+                            config.cpu,
+                            config.memory,
+                            config.disk,
+                            config.network_access,
+                            config.allow_hosts,
+                            config.allow_cidrs,
                         ),
                     ),
-                    self._connect,
+                    conn,
                 )
             self.info.id = self._machine.id
-
-        async def run(self, argv: list[str], env: dict[str, str]) -> "ProgramResult":
-            assert self._machine is not None, "runtime not started"
-            if hasattr(self, "process_env"):
-                # verifiers 0.3.1+ keeps the task's env on the runtime; merge it in.
-                env = self.process_env(env or {})
-            r = await self._machine.exec(
-                list(argv),
-                ExecOptions(env=dict(env or {}), workdir=self.config.workdir),
+            # File calls resolve a relative path against `/`, commands against the image's workdir.
+            workdir = self._machine.exec(
+                ["sh", "-c", 'mkdir -p "$1" && cd "$1" && pwd', "sh", config.workdir or "."]
             )
-            return ProgramResult(exit_code=r.exit_code, stdout=r.stdout, stderr=r.stderr)
+            workdir.assert_success()
+            self._workdir = workdir.stdout.rstrip("\n")
 
-        async def _read(self, path: str, max_bytes: int | None = None) -> bytes:
+        def _live(self) -> Machine:
+            if self._machine is None:
+                raise SandboxError("smol: the machine is not running")
+            return self._machine
+
+        async def exec(self, runtime: Any, argv: "list[str]", env: "dict[str, str]") -> SmolProcess:
+            # The inherited `run` drains this handle and kills it on cancellation, which the
+            # SDK's blocking exec cannot do on the cloud.
+            opts = ExecOptions(
+                env=runtime.process_env(env), workdir=self._workdir, timeout=_EXEC_TIMEOUT_S
+            )
+            starting = asyncio.ensure_future(_sdk(self._live().exec_stream, list(argv), opts))
+            try:
+                return SmolProcess(await run_shielded(starting))
+            except asyncio.CancelledError:
+                # The command may have started already: the cloud answers at its first output.
+                if starting.exception() is None:
+                    await run_shielded(_sdk(starting.result().kill))
+                raise
+
+        async def run_background(
+            self, runtime: Any, argv: "list[str]", env: "dict[str, str]", log: str
+        ) -> None:
+            script = f'exec "$@" > {shlex.quote(log)} 2>&1 < /dev/null'
+            opts = ExecOptions(env=runtime.process_env(env), workdir=self._workdir, background=True)
+            await _sdk(self._live().exec, ["sh", "-c", script, "sh", *argv], opts)
+
+        async def read(self, runtime: Any, path: str, max_bytes: "int | None" = None) -> bytes:
             if max_bytes is not None:
-                # verifiers 0.4 caps a read inside the machine, through `run`.
-                return await super()._read(path, max_bytes)
-            assert self._machine is not None, "runtime not started"
-            return await self._machine.read_file(path)
+                return await super().read(runtime, path, max_bytes)
+            return await _sdk(self._live().read_file, posixpath.join(self._workdir, path))
 
-        if "read" in Runtime.__abstractmethods__:
-            # verifiers 0.2.x has no `_read`: its abstract `read` is the contract.
-            async def read(self, path: str) -> bytes:
-                return await self._read(path)
-
-        async def write(self, path: str, data: bytes) -> None:
-            assert self._machine is not None, "runtime not started"
-            await self._machine.write_file(path, data)
-
-        async def teardown(self) -> None:
-            machine, self._machine = self._machine, None
-            if machine is not None:
-                try:
-                    await machine.delete()
-                except Exception:  # noqa: BLE001 - teardown is best-effort
-                    pass
+        async def write(self, runtime: Any, path: str, data: bytes) -> None:
+            await _sdk(self._live().write_file, posixpath.join(self._workdir, path), data)
 
         def cleanup(self) -> None:
-            # Sync, idempotent — the async teardown does the real work.
-            self._machine = None
-
-        async def expose(self, port: int) -> str | None:
-            # smol publishes ports at create time; return the machine's URL if it has
-            # a published/public port, else None.
+            # The handle goes only once the machine has, so the exit hook can try again.
             if self._machine is None:
-                return None
-            return await self._machine.url()
-
-else:  # verifiers not installed — a helpful stub so imports don't hard-fail.
-
-    class SmolRuntime:  # type: ignore[no-redef]
-        def __init__(self, *args: Any, **kwargs: Any) -> None:
-            raise ImportError(
-                "SmolRuntime requires the `verifiers` package: pip install verifiers"
-            )
+                return
+            try:
+                self._machine.delete()
+            except Exception as error:  # noqa: BLE001 - best-effort, but a leak must show
+                if getattr(error, "code", None) != "NOT_FOUND":
+                    logger.warning("could not delete smol machine %s: %s", self._machine.id, error)
+                    return
+            self._machine = None
