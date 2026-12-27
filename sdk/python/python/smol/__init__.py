@@ -59,7 +59,7 @@ from .types import (
     VolumeMount,
 )
 
-__version__ = "1.45.14"
+__version__ = "1.45.15"
 
 __all__ = [
     "Machine",
