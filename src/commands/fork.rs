@@ -175,7 +175,10 @@ impl ForkCmd {
                     404 => anyhow::bail!("branch source '{}' not found", golden_id),
                     409 => {
                         let text = resp.text().await.unwrap_or_default();
-                        anyhow::bail!("cannot branch source '{}': {}", golden_id, text);
+                        anyhow::bail!(
+                            "cannot branch source '{golden_id}': {}",
+                            smol_cloud::body_sentence(&text)
+                        );
                     }
                     _ => {
                         super::cloud::check_response(resp, "branch source").await?;
