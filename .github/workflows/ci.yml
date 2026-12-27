@@ -117,13 +117,3 @@ jobs:
           LIBRARY_PATH: /usr/local/lib
           LIBKRUN_BUNDLE: /usr/local/lib
           LD_LIBRARY_PATH: /usr/local/lib
-
-  audit:
-    name: Cargo Audit
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: taiki-e/install-action@cargo-audit
-      # Audit this crate's own lockfile. (--no-fetch keeps it offline-stable.)
-      - run: cargo audit

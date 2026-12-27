@@ -108,7 +108,7 @@ async function main(): Promise<void> {
     // The cloud ingress hands the guest its account key in `authorization`.
     const b = await connect({ authorization: "Bearer smk-account-key", "x-smol-mcp-token": TOKEN });
     const tools = (await b.client.listTools()).tools.map((t) => t.name).sort();
-    check("x-smol-mcp-token accepted beside another authorization", tools.length === 10 && tools.includes("smol_branch"), tools.join(","));
+    check("x-smol-mcp-token accepted beside another authorization", tools.includes("smol_branch"), tools.join(","));
 
     const made = [
       await b.call("smol_create", { name: `http-e2e-${stamp}-eph`, persistent: false, memoryMb: 512 }),

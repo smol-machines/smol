@@ -26,3 +26,15 @@ jobs:
       - name: Disk template packaging
         if: ${{ !cancelled() }}
         run: python3 -m unittest discover -s scripts -p 'test_disk_templates.py'
+
+  # Here rather than in ci.yml, which skips changes that touch only an SDK.
+  audit:
+    name: Cargo Audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: taiki-e/install-action@cargo-audit
+      # Every published SDK has a lockfile of its own.
+      - name: Audit every lockfile
+        run: bash scripts/audit-lockfiles.sh

@@ -11,7 +11,7 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 # Mirrors the sibling `smol-node` crate (NAPI) but exposes the engine to Python.
-pyo3 = { version = "0.22", features = ["extension-module", "abi3-py39"] }
+pyo3 = { version = "0.29", features = ["extension-module", "abi3-py39"] }
 smolvm = { path = "../../.." }
 # The embedded runtime returns `smolvm_protocol::ImageInfo` (distinct from the
 # REST `api::types::ImageInfo`), so this is needed on all platforms.
