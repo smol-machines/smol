@@ -221,7 +221,7 @@ server.registerTool(
         .array(z.string())
         .optional()
         .describe("Restrict egress to these hosts (e.g. api.anthropic.com, registry.npmjs.org)."),
-      env: z.record(z.string()).optional().describe("Environment for every command run in the machine."),
+      env: z.record(z.string(), z.string()).optional().describe("Environment for every command run in the machine."),
       credentials: z
         .array(z.string())
         .optional()
@@ -309,7 +309,7 @@ server.registerTool(
       command: z.string().describe("Shell command line."),
       workdir: z.string().optional().describe("Working directory inside the machine (default: /workspace if it exists)."),
       timeoutSec: z.number().int().min(1).max(86400).default(600),
-      env: z.record(z.string()).optional(),
+      env: z.record(z.string(), z.string()).optional(),
     },
   },
   async (args) => {

@@ -130,7 +130,7 @@ fn code_and_message(e: &SmolvmError) -> (&'static str, String) {
 }
 
 /// Result of a command execution (mirrors smol-node's `ExecResult`).
-#[pyclass]
+#[pyclass(skip_from_py_object)]
 #[derive(Clone)]
 struct ExecResult {
     #[pyo3(get)]
@@ -142,7 +142,7 @@ struct ExecResult {
 }
 
 /// Cached OCI image metadata (mirrors smol-node's `ImageInfo`).
-#[pyclass]
+#[pyclass(skip_from_py_object)]
 #[derive(Clone)]
 struct ImageInfo {
     #[pyo3(get)]
@@ -222,7 +222,7 @@ fn stop_options(
 }
 
 /// Result of writing a portable live checkpoint to local disk.
-#[pyclass]
+#[pyclass(skip_from_py_object)]
 #[derive(Clone)]
 struct LocalCheckpointResult {
     #[pyo3(get)]
@@ -278,9 +278,9 @@ fn parse_exec_opts(options: Option<&Bound<'_, PyDict>>) -> PyResult<ExecOptions>
         }
         if let Some(e) = d.get_item("env")? {
             if !e.is_none() {
-                for item in e.iter()? {
+                for item in e.try_iter()? {
                     let kv = item?;
-                    let kv = kv.downcast::<PyDict>()?;
+                    let kv = kv.cast::<PyDict>()?;
                     let k: String = kv.get_item("key")?.unwrap().extract()?;
                     let v: String = kv.get_item("value")?.unwrap().extract()?;
                     opts.env.push((k, v));
@@ -299,7 +299,7 @@ fn lossy(v: Vec<u8>) -> String {
 /// `{kind: "stdout"|"stderr", data}` / `{kind: "exit", exit_code}` /
 /// `{kind: "error", message}`. Mirrors smol-node's `ExecEvent` shape.
 fn exec_event_to_dict(py: Python<'_>, ev: ExecEvent) -> PyResult<Py<PyDict>> {
-    let d = PyDict::new_bound(py);
+    let d = PyDict::new(py);
     match ev {
         ExecEvent::Stdout(b) => {
             d.set_item("kind", "stdout")?;
@@ -327,7 +327,7 @@ fn exec_event_to_dict(py: Python<'_>, ev: ExecEvent) -> PyResult<Py<PyDict>> {
 /// command exits and the channel closes, or once the stream is killed.
 #[pyclass]
 struct ExecStream {
-    // Mutex makes `&Receiver` Send so __next__ can recv inside `allow_threads`.
+    // Mutex makes `&Receiver` Send so __next__ can recv inside `detach`.
     rx: std::sync::Mutex<ExecStreamReceiver>,
     cancel: ExecCancel,
 }
@@ -376,7 +376,7 @@ impl ExecStream {
         if self.cancel.is_cancelled() {
             return Ok(None);
         }
-        let received = py.allow_threads(|| self.rx.lock().expect("exec stream lock").next());
+        let received = py.detach(|| self.rx.lock().expect("exec stream lock").next());
         match received {
             // A kill that raced this event wins: what the teardown produced is
             // not the command's output.
@@ -395,7 +395,7 @@ impl ExecStream {
 }
 
 /// Cancels a running `Machine.exec` from another thread.
-#[pyclass]
+#[pyclass(from_py_object)]
 #[derive(Clone, Default)]
 struct ExecCanceller {
     cancel: ExecCancel,
@@ -535,7 +535,7 @@ fn create_spec_from_config(
     // load-bearing — without `network=true` the guest can't pull images.
     let mut spec = smolvm::machine_spec::CreateSpec::default();
     if let Some(r) = config.get_item("resources")? {
-        if let Ok(rd) = r.downcast::<PyDict>() {
+        if let Ok(rd) = r.cast::<PyDict>() {
             if let Some(v) = rd.get_item("cpus")? {
                 if !v.is_none() {
                     spec.cpus = Some(v.extract()?);
@@ -613,9 +613,9 @@ fn create_spec_from_config(
     let mut remote_volumes: Vec<smolvm::remote_volume::RemoteVolume> = Vec::new();
     if let Some(m) = config.get_item("mounts")? {
         if !m.is_none() {
-            for item in m.iter()? {
+            for item in m.try_iter()? {
                 let d = item?;
-                let d = d.downcast::<PyDict>()?;
+                let d = d.cast::<PyDict>()?;
                 let source: String = d
                     .get_item("source")?
                     .ok_or_else(|| {
@@ -669,9 +669,9 @@ fn create_spec_from_config(
     let mut ports: Vec<smolvm::data::network::PortMapping> = Vec::new();
     if let Some(p) = config.get_item("ports")? {
         if !p.is_none() {
-            for item in p.iter()? {
+            for item in p.try_iter()? {
                 let d = item?;
-                let d = d.downcast::<PyDict>()?;
+                let d = d.cast::<PyDict>()?;
                 let host: u16 = d
                     .get_item("host")?
                     .ok_or_else(|| PyRuntimeError::new_err("[CONFIG_ERROR] port requires 'host'"))?
@@ -688,7 +688,7 @@ fn create_spec_from_config(
     let mut env = Vec::new();
     if let Some(value) = config.get_item("env")? {
         if !value.is_none() {
-            let values = value.downcast::<PyDict>()?;
+            let values = value.cast::<PyDict>()?;
             for (key, value) in values.iter() {
                 env.push((key.extract()?, value.extract()?));
             }
@@ -747,7 +747,7 @@ impl Machine {
             Some(v) if !v.is_none() => {
                 let image: String = v.extract()?;
                 Some(
-                    py.allow_threads(|| {
+                    py.detach(|| {
                         use smolvm::data::image_source::{classify, resolve, ResolvedImage};
                         resolve(classify(&image)).map(|resolved| match resolved {
                             ResolvedImage::Registry(reference)
@@ -760,7 +760,7 @@ impl Machine {
             _ => None,
         };
         let runtime = runtime().map_err(err)?;
-        py.allow_threads(|| runtime.create_machine_with_spec(&name, image.as_deref(), &spec))
+        py.detach(|| runtime.create_machine_with_spec(&name, image.as_deref(), &spec))
             .map_err(err)?;
         // Held in memory for this machine's starts in this process; a binding
         // without a value is read from this process's environment instead.
@@ -824,7 +824,7 @@ impl Machine {
             // VMM to bind.
             return Ok(Self { name });
         }
-        py.allow_threads(|| runtime.connect_or_start_machine_with_interceptor(&name, interceptor))
+        py.detach(|| runtime.connect_or_start_machine_with_interceptor(&name, interceptor))
             .map_err(err)?;
         Ok(Self { name })
     }
@@ -849,7 +849,7 @@ impl Machine {
     fn delete_by_name(py: Python<'_>, name: String, drain_secs: Option<f64>) -> PyResult<()> {
         let runtime = runtime().map_err(err)?;
         let options = stop_options(drain_secs, None);
-        py.allow_threads(|| runtime.delete_machine_with(&name, &options))
+        py.detach(|| runtime.delete_machine_with(&name, &options))
             .map_err(err)
     }
 
@@ -868,7 +868,7 @@ impl Machine {
     ) -> PyResult<Self> {
         let network_disabled = match config {
             Some(c) => match c.get_item("resources")? {
-                Some(r) => match r.downcast::<PyDict>() {
+                Some(r) => match r.cast::<PyDict>() {
                     Ok(rd) => match rd.get_item("network")? {
                         Some(v) if !v.is_none() => !v.extract::<bool>()?,
                         _ => false,
@@ -898,7 +898,7 @@ impl Machine {
             });
         }
         let runtime = runtime().map_err(err)?;
-        py.allow_threads(|| {
+        py.detach(|| {
             runtime.create_machine_from_pack_with(&name, std::path::Path::new(&pack), &spec)
         })
         .map_err(err)?;
@@ -943,7 +943,7 @@ impl Machine {
             })
             .collect::<PyResult<Vec<_>>>()?;
         let runtime = runtime().map_err(err)?;
-        py.allow_threads(|| runtime.set_ports(&self.name, &mappings))
+        py.detach(|| runtime.set_ports(&self.name, &mappings))
             .map_err(err)
     }
 
@@ -963,7 +963,7 @@ impl Machine {
             cidrs,
             hosts,
         };
-        py.allow_threads(|| runtime.set_egress_policy(&self.name, &policy))
+        py.detach(|| runtime.set_egress_policy(&self.name, &policy))
             .map_err(err)
     }
 
@@ -973,11 +973,11 @@ impl Machine {
     /// are kept. A running machine takes the change at once, unless it booted
     /// without bindings: then it takes them from its next start.
     fn set_credentials(&self, py: Python<'_>, credentials: Bound<'_, PyAny>) -> PyResult<()> {
-        let config = PyDict::new_bound(py);
+        let config = PyDict::new(py);
         config.set_item("credentials", credentials)?;
         let (policy, values) = credential_policy(&config)?;
         let runtime = runtime().map_err(err)?;
-        py.allow_threads(|| {
+        py.detach(|| {
             runtime.set_credential_bindings(&self.name, policy.unwrap_or_default(), values)
         })
         .map(drop)
@@ -993,21 +993,21 @@ impl Machine {
         values: std::collections::BTreeMap<String, String>,
     ) -> PyResult<()> {
         let runtime = runtime().map_err(err)?;
-        py.allow_threads(|| runtime.supply_credential_values(&self.name, values))
+        py.detach(|| runtime.supply_credential_values(&self.name, values))
             .map_err(err)
     }
 
     /// Publish a new loopback TCP listener with no free-port probe/rebind gap.
     fn publish_atomic(&self, py: Python<'_>, guest: u16) -> PyResult<u16> {
         let runtime = runtime().map_err(err)?;
-        py.allow_threads(|| runtime.publish_atomic(&self.name, guest))
+        py.detach(|| runtime.publish_atomic(&self.name, guest))
             .map_err(err)
     }
 
     /// Pack this stopped machine into a `.smolmachine`; returns its path.
     fn pack(&self, py: Python<'_>, output: String) -> PyResult<String> {
         let runtime = runtime().map_err(err)?;
-        py.allow_threads(|| runtime.pack_machine(&self.name, std::path::Path::new(&output)))
+        py.detach(|| runtime.pack_machine(&self.name, std::path::Path::new(&output)))
             .map_err(err)
             .map(|path| path.to_string_lossy().into_owned())
     }
@@ -1016,7 +1016,7 @@ impl Machine {
     #[staticmethod]
     fn list(py: Python<'_>) -> PyResult<Vec<LocalMachineSummary>> {
         let runtime = runtime().map_err(err)?;
-        py.allow_threads(|| {
+        py.detach(|| {
             runtime.list_machines().map(|records| {
                 records
                     .into_iter()
@@ -1057,10 +1057,8 @@ impl Machine {
     #[staticmethod]
     fn restore_checkpoint(py: Python<'_>, name: String, artifact: String) -> PyResult<Self> {
         let runtime = runtime().map_err(err)?;
-        py.allow_threads(|| {
-            runtime.restore_checkpoint_machine(&name, std::path::Path::new(&artifact))
-        })
-        .map_err(err)?;
+        py.detach(|| runtime.restore_checkpoint_machine(&name, std::path::Path::new(&artifact)))
+            .map_err(err)?;
         Ok(Self { name })
     }
 
@@ -1095,19 +1093,18 @@ impl Machine {
 
     fn state(&self, py: Python<'_>) -> PyResult<String> {
         let runtime = runtime().map_err(err)?;
-        Ok(py.allow_threads(|| runtime.state(&self.name)))
+        Ok(py.detach(|| runtime.state(&self.name)))
     }
 
     fn host_port(&self, py: Python<'_>, guest_port: u16) -> PyResult<Option<u16>> {
         let runtime = runtime().map_err(err)?;
-        py.allow_threads(|| runtime.host_port(&self.name, guest_port))
+        py.detach(|| runtime.host_port(&self.name, guest_port))
             .map_err(err)
     }
 
     fn guest_ports(&self, py: Python<'_>) -> PyResult<Vec<u16>> {
         let runtime = runtime().map_err(err)?;
-        py.allow_threads(|| runtime.guest_ports(&self.name))
-            .map_err(err)
+        py.detach(|| runtime.guest_ports(&self.name)).map_err(err)
     }
 
     #[pyo3(signature = (interceptor_address=None, interceptor_token=None))]
@@ -1119,7 +1116,7 @@ impl Machine {
     ) -> PyResult<()> {
         let interceptor = parse_interceptor(interceptor_address, interceptor_token)?;
         let runtime = runtime().map_err(err)?;
-        py.allow_threads(|| runtime.start_machine_with_interceptor(&self.name, interceptor))
+        py.detach(|| runtime.start_machine_with_interceptor(&self.name, interceptor))
             .map_err(err)
     }
 
@@ -1127,7 +1124,7 @@ impl Machine {
     /// control socket) so it can later be `fork()`-ed.
     fn start_forkable(&self, py: Python<'_>) -> PyResult<()> {
         let runtime = runtime().map_err(err)?;
-        py.allow_threads(|| runtime.start_forkable_machine(&self.name))
+        py.detach(|| runtime.start_forkable_machine(&self.name))
             .map_err(err)
     }
 
@@ -1141,7 +1138,7 @@ impl Machine {
     ) -> PyResult<LocalCheckpointResult> {
         let runtime = runtime().map_err(err)?;
         let result = py
-            .allow_threads(|| {
+            .detach(|| {
                 let options = smolvm::portable_checkpoint::CaptureOptions {
                     store_dir: store.map(std::path::PathBuf::from),
                     rootfs_dir: Some(smolvm::agent::AgentManager::default_rootfs_path()?),
@@ -1201,7 +1198,7 @@ impl Machine {
         }
         let runtime = runtime().map_err(err)?;
         let record = py
-            .allow_threads(|| {
+            .detach(|| {
                 smolvm::agent::live_resize::check_targets(
                     &smolvm::db::SmolvmDb::open()?,
                     &self.name,
@@ -1229,8 +1226,7 @@ impl Machine {
     /// Copy guest-local staged mounts back to their host sources.
     fn sync(&self, py: Python<'_>) -> PyResult<()> {
         let runtime = runtime().map_err(err)?;
-        py.allow_threads(|| runtime.sync_machine(&self.name))
-            .map_err(err)
+        py.detach(|| runtime.sync_machine(&self.name)).map_err(err)
     }
 
     /// Fork this running, forkable machine into a new clone via copy-on-write
@@ -1249,7 +1245,7 @@ impl Machine {
     ) -> PyResult<Self> {
         let pinned = ports.unwrap_or_default();
         let runtime = runtime().map_err(err)?;
-        py.allow_threads(|| {
+        py.detach(|| {
             runtime.fork_machine_opts(
                 &self.name,
                 &name,
@@ -1280,7 +1276,7 @@ impl Machine {
     ) -> PyResult<Vec<Self>> {
         let pinned = ports.unwrap_or_default();
         let runtime = runtime().map_err(err)?;
-        py.allow_threads(|| {
+        py.detach(|| {
             runtime.fork_machines_opts(
                 &self.name,
                 &names,
@@ -1308,7 +1304,7 @@ impl Machine {
     ) -> PyResult<u32> {
         let opts = parse_exec_opts(options)?;
         let runtime = runtime().map_err(err)?;
-        py.allow_threads(|| runtime.exec_background(&self.name, command, opts))
+        py.detach(|| runtime.exec_background(&self.name, command, opts))
             .map_err(err)
     }
 
@@ -1326,7 +1322,7 @@ impl Machine {
         let runtime = runtime().map_err(err)?;
         let Some(cancel) = cancel else {
             let (code, out, errb) = py
-                .allow_threads(|| runtime.exec_with_options(&self.name, command, opts))
+                .detach(|| runtime.exec_with_options(&self.name, command, opts))
                 .map_err(err)?;
             return Ok(ExecResult {
                 exit_code: code,
@@ -1339,7 +1335,7 @@ impl Machine {
         let mut stderr = Vec::new();
         let mut exit_code = None;
         let mut failure = None;
-        py.allow_threads(|| {
+        py.detach(|| {
             runtime.exec_streaming_with_options(&self.name, command, opts, &cancel.cancel, |ev| {
                 match ev {
                     ExecEvent::Stdout(b) => stdout.extend_from_slice(&b),
@@ -1384,7 +1380,7 @@ impl Machine {
         }
         let runtime = runtime().map_err(err)?;
         let (code, out, errb) = py
-            .allow_threads(|| {
+            .detach(|| {
                 runtime.run(
                     &self.name,
                     &image,
@@ -1430,9 +1426,9 @@ impl Machine {
     fn read_file<'py>(&self, py: Python<'py>, path: String) -> PyResult<Bound<'py, PyBytes>> {
         let runtime = runtime().map_err(err)?;
         let data = py
-            .allow_threads(|| runtime.read_file(&self.name, &path))
+            .detach(|| runtime.read_file(&self.name, &path))
             .map_err(err)?;
-        Ok(PyBytes::new_bound(py, &data))
+        Ok(PyBytes::new(py, &data))
     }
 
     #[pyo3(signature = (path, data, mode=None))]
@@ -1444,23 +1440,21 @@ impl Machine {
         mode: Option<u32>,
     ) -> PyResult<()> {
         let runtime = runtime().map_err(err)?;
-        py.allow_threads(|| runtime.write_file(&self.name, &path, data, mode))
+        py.detach(|| runtime.write_file(&self.name, &path, data, mode))
             .map_err(err)
     }
 
     fn pull_image(&self, py: Python<'_>, image: String) -> PyResult<ImageInfo> {
         let runtime = runtime().map_err(err)?;
         let i = py
-            .allow_threads(|| runtime.pull_image(&self.name, &image))
+            .detach(|| runtime.pull_image(&self.name, &image))
             .map_err(err)?;
         Ok(to_image_info(i))
     }
 
     fn list_images(&self, py: Python<'_>) -> PyResult<Vec<ImageInfo>> {
         let runtime = runtime().map_err(err)?;
-        let imgs = py
-            .allow_threads(|| runtime.list_images(&self.name))
-            .map_err(err)?;
+        let imgs = py.detach(|| runtime.list_images(&self.name)).map_err(err)?;
         Ok(imgs.into_iter().map(to_image_info).collect())
     }
 
@@ -1473,14 +1467,13 @@ impl Machine {
     ) -> PyResult<()> {
         let runtime = runtime().map_err(err)?;
         let options = stop_options(drain_secs, timeout_secs);
-        py.allow_threads(|| runtime.stop_machine_with(&self.name, &options))
+        py.detach(|| runtime.stop_machine_with(&self.name, &options))
             .map_err(err)
     }
 
     fn pause(&self, py: Python<'_>) -> PyResult<()> {
         let runtime = runtime().map_err(err)?;
-        py.allow_threads(|| runtime.pause_machine(&self.name))
-            .map_err(err)
+        py.detach(|| runtime.pause_machine(&self.name)).map_err(err)
     }
 
     /// Resume saved execution. A machine that needs an egress interceptor
@@ -1494,7 +1487,7 @@ impl Machine {
     ) -> PyResult<()> {
         let interceptor = parse_interceptor(interceptor_address, interceptor_token)?;
         let runtime = runtime().map_err(err)?;
-        py.allow_threads(|| {
+        py.detach(|| {
             runtime
                 .resume_machine_with(
                     &self.name,
@@ -1512,7 +1505,7 @@ impl Machine {
     fn delete(&self, py: Python<'_>, drain_secs: Option<f64>) -> PyResult<()> {
         let runtime = runtime().map_err(err)?;
         let options = stop_options(drain_secs, None);
-        py.allow_threads(|| runtime.delete_machine_with(&self.name, &options))
+        py.detach(|| runtime.delete_machine_with(&self.name, &options))
             .map_err(err)
     }
 }
