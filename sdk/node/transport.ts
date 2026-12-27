@@ -2279,7 +2279,11 @@ class CloudTransport implements Transport {
 
   async stop(opts?: StopOptions): Promise<void> {
     refuseCloudStopOptions(opts);
-    await cloudFetch(this.conn, "POST", `/v1/machines/${this.id}/stop`, { idempotent: true });
+    // A busy machine can take minutes to save its data.
+    await cloudFetch(this.conn, "POST", `/v1/machines/${this.id}/stop`, {
+      timeoutMs: CLOUD_START_TIMEOUT_MS,
+      idempotent: true,
+    });
   }
 
   async pause(): Promise<void> {

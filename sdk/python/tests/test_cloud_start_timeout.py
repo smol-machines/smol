@@ -1,4 +1,4 @@
-"""Cloud starts get a long request deadline without relaxing other API calls."""
+"""Cloud starts and stops get a long request deadline without relaxing other API calls."""
 
 import sys
 from pathlib import Path
@@ -67,9 +67,26 @@ def test_resume_uses_long_timeout_for_cloud_start() -> None:
     assert starts == [transport.CLOUD_START_TIMEOUT_S]
 
 
+def test_stop_waits_for_a_machine_that_is_slow_to_save() -> None:
+    stops: list[float] = []
+
+    def fetch(base_url, api_key, method, path, **kwargs):
+        assert (method, path) == ("POST", "/v1/machines/mach-large/stop")
+        stops.append(kwargs.get("timeout", transport.CLOUD_TIMEOUT_S))
+        return {"id": "mach-large", "state": "stopped"}
+
+    with patch.object(transport, "_cloud_fetch", fetch):
+        transport.CloudTransport(
+            "http://cloud", "smk_test", "mach-large", "large-image"
+        ).stop()
+
+    assert stops == [transport.CLOUD_START_TIMEOUT_S]
+
+
 def main() -> int:
     test_create_uses_long_timeout_for_cloud_start()
     test_resume_uses_long_timeout_for_cloud_start()
+    test_stop_waits_for_a_machine_that_is_slow_to_save()
     print("RESULT=PASS")
     return 0
 
