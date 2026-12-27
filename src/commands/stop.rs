@@ -90,6 +90,10 @@ impl StopCmd {
             eprintln!("Stopping {}...", id);
             let resp = http
                 .post(format!("{}/v1/machines/{}/stop", endpoint, id))
+                // A busy machine can take minutes to save its data.
+                .timeout(std::time::Duration::from_secs(
+                    super::common::HTTP_LONG_OPERATION_TIMEOUT_SECS,
+                ))
                 .send()
                 .await?;
 

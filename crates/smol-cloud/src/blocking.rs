@@ -535,13 +535,14 @@ impl Client {
         self.empty(reqwest::Method::POST, &path, Body::None, START_TIMEOUT)
     }
 
-    /// Stop a machine, keeping its disks.
+    /// Stop a machine, keeping its disks. A busy machine can take minutes to
+    /// save its data, so this waits as long as a start does.
     pub fn stop(&self, id: &str) -> Result<()> {
         self.empty(
             reqwest::Method::POST,
             &format!("/v1/machines/{id}/stop"),
             Body::None,
-            REQUEST_TIMEOUT,
+            START_TIMEOUT,
         )
     }
 

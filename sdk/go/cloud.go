@@ -947,7 +947,8 @@ func storeCloudCredentials(ctx context.Context, conn cloudConn, credentials []Cr
 }
 
 func (t *cloudTransport) stop(ctx context.Context) error {
-	_, err := cloudDo(ctx, t.conn, "POST", t.path("/stop"), fetchOpts{})
+	// A busy machine can take minutes to save its data.
+	_, err := cloudDo(ctx, t.conn, "POST", t.path("/stop"), fetchOpts{timeout: cloudStartTimeout})
 	return err
 }
 

@@ -1609,7 +1609,11 @@ class CloudTransport:
 
     def stop(self, drain_secs: Optional[float] = None, timeout_secs: Optional[float] = None) -> None:
         _refuse_cloud_stop_options(drain_secs, timeout_secs)
-        _cloud_fetch(self._base, self._key, "POST", f"/v1/machines/{self._id}/stop", idempotent=True)
+        # A busy machine can take minutes to save its data.
+        _cloud_fetch(
+            self._base, self._key, "POST", f"/v1/machines/{self._id}/stop",
+            timeout=CLOUD_START_TIMEOUT_S, idempotent=True,
+        )
 
     def ports(self) -> "list[PublishedPort]":
         m = _cloud_fetch(self._base, self._key, "GET", f"/v1/machines/{self._id}") or {}
