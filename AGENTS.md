@@ -2,19 +2,19 @@
 
 `smol` runs code in isolated microVM sandboxes, from a CLI or embedded in a Node
 or Python app. The same `Machine` API drives both **local** microVMs (in-process,
-via the bundled smolvm engine — no server) and the **smolfleet cloud**; the
+via the bundled smolvm engine — no server) and **smol cloud**; the
 transport is chosen at connect time, not by using a different API.
 
 ```
 ┌──────────────┐     ┌──────────────────────────── one Machine API ┐
 │   smol CLI   │     │  LocalTransport  ──▶ embedded smolvm microVM  │
-│   (Rust)     │     │  CloudTransport  ──▶ smolfleet /v1 (REST)     │
+│   (Rust)     │     │  CloudTransport  ──▶ smol cloud /v1 (REST)    │
 └──────────────┘     └──────────────────────────────────────────────┘
 ```
 
 ## Platform Support
 
-| | Local (embedded microVM) | Cloud (smolfleet) |
+| | Local (embedded microVM) | smol cloud |
 |---|---|---|
 | macOS Apple Silicon | ✅ Hypervisor.framework | ✅ |
 | Linux x86_64 / arm64 | ✅ needs `/dev/kvm`, glibc ≥ 2.31 (Ubuntu 20.04+, Debian 11+) | ✅ |
@@ -129,7 +129,7 @@ Full reference in [`docs/cli.md`](docs/cli.md); `smol <command> --help` for flag
 | `smol registry …` | Container registry: login, push, pull |
 | `smol auth …` | Cloud authentication |
 | `smol fs …` | Create and mount Smol Cloud filesystems |
-| `smol cloud …` | Deploy, exec, scale, export against smolfleet |
+| `smol cloud …` | Deploy, exec, scale, export on smol cloud |
 | `smol rollout …` | Fused policy rollouts (LoRA versions on a CUDA node) |
 | `smol config …` | Local configuration |
 

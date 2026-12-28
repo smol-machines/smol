@@ -1,4 +1,4 @@
-"""Reusable RL-rollout harness for smolcloud (smolfleet).
+"""Reusable RL-rollout harness for smol cloud.
 
 This library turns the smol SDK's *fork-from-golden* primitive into an
 RL-style rollout engine: build a reproducible environment ("world") once as a

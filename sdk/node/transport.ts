@@ -1,8 +1,8 @@
 /** Transport layer — the seam that lets one `Machine` API drive either the
- *  embedded local engine or the smolfleet cloud, chosen by `ConnectOptions`.
+ *  embedded local engine or smol cloud, chosen by `ConnectOptions`.
  *
  *  - LocalTransport: in-process engine via the native addon (no server).
- *  - CloudTransport: REST client to smolfleet `/v1` (Bearer `smk_…`).
+ *  - CloudTransport: REST client to smol cloud `/v1` (Bearer `smk_…`).
  *
  *  Cloud-only/local-only capability gaps surface as `NotSupportedError`.
  */
@@ -1184,7 +1184,7 @@ export function errorSentence(body: string): string {
   return trimmed;
 }
 
-/** Percent-encode each path segment but keep the `/` separators — the smolfleet
+/** Percent-encode each path segment but keep the `/` separators — the smol cloud
  *  files route is a wildcard (`/files/<path>`), so slashes are meaningful while
  *  spaces/?/#/% in a filename must be escaped. */
 export function encodePath(p: string): string {

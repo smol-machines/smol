@@ -1,6 +1,6 @@
 """smol — embed isolated microVM sandboxes directly in your Python code.
 
-Same API local (embedded engine, no server) or cloud (smolfleet) — the backend
+Same API local (embedded engine, no server) or smol cloud — the backend
 is chosen via :class:`ConnectOptions` / ``SMOL_CLOUD_TOKEN``. Mirrors the Node SDK.
 
 >>> from smol import Machine, MachineConfig

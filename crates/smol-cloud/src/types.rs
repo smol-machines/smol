@@ -1,4 +1,4 @@
-//! The smolfleet `/v1` wire shapes.
+//! The smol cloud `/v1` wire shapes.
 //!
 //! Field names are camelCase on the wire and snake_case here. Nearly
 //! everything is optional: a machine row can be half-created, an older control

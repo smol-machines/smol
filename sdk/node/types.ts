@@ -615,7 +615,7 @@ export interface ConnectOptions {
   waitForPorts?: boolean;
   /** Binding for a stopped local machine that requires intercepted egress. */
   egressInterceptor?: EgressInterceptor;
-  /** 'local' = embedded engine; 'cloud' = smolfleet remote. When unset, the
+  /** 'local' = embedded engine; 'cloud' = smol cloud. When unset, the
    *  SDK uses the cloud if `SMOL_CLOUD_TOKEN` is set, else local — so a
    *  library or framework embedding the SDK should set this explicitly. */
   target?: "local" | "cloud";

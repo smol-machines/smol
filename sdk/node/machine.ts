@@ -2,7 +2,7 @@
  *
  *  The backend is chosen by `ConnectOptions`:
  *    - default / `{ target: 'local' }` → embedded engine, no server.
- *    - `{ target: 'cloud', apiKey }` (or `SMOL_CLOUD_TOKEN`) → smolfleet cloud.
+ *    - `{ target: 'cloud', apiKey }` (or `SMOL_CLOUD_TOKEN`) → smol cloud.
  *
  *  Both go through the same `Transport`, so calling code is identical; features
  *  a given backend lacks throw `NotSupportedError`.

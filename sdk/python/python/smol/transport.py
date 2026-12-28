@@ -1,11 +1,11 @@
-"""Transport layer — one ``Machine`` API over local (embedded) or cloud (smolfleet).
+"""Transport layer — one ``Machine`` API over local (embedded) or smol cloud.
 
 Mirrors the Node SDK's ``transport.ts``:
 
 * ``LocalTransport`` wraps the native extension (``smol._native``) that links the
   smolvm engine in-process — no server.
-* ``CloudTransport`` is a pure-Python REST client to smolfleet ``/v1`` (Bearer
-  ``smk_…``); request/response shapes match smolfleet's OpenAPI contract.
+* ``CloudTransport`` is a pure-Python REST client to smol cloud ``/v1`` (Bearer
+  ``smk_…``); request/response shapes match smol cloud's OpenAPI contract.
 
 The HTTP layer uses only the stdlib (``urllib``) so the cloud path has zero
 third-party dependencies.
@@ -244,7 +244,7 @@ class Transport(Protocol):
 
 
 def _encode_path(p: str) -> str:
-    """Percent-encode each segment but keep ``/`` (smolfleet files route is a
+    """Percent-encode each segment but keep ``/`` (smol cloud files route is a
     wildcard ``/files/<path>``); escapes spaces / ? / # / % in filenames."""
     return "/".join(quote(seg, safe="") for seg in p.split("/"))
 
