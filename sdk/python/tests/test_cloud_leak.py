@@ -33,7 +33,7 @@ class Handler(BaseHTTPRequestHandler):
             n = int(self.headers.get("content-length", 0))
             self.rfile.read(n)
             return self._send(201, json.dumps({"id": MID, "name": "leaky", "state": "stopped"}).encode())
-        if self.path == f"/v1/machines/{MID}/start":
+        if self.path == f"/v1/machines/{MID}/start?waitReady=true":
             return self._send(200, json.dumps({"id": MID, "state": "starting"}).encode())
         return self._send(404)
 

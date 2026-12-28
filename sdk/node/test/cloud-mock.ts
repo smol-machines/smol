@@ -209,7 +209,7 @@ const server = createServer(async (req, res) => {
     seen.restoreBody = JSON.parse((await readBody(req)).toString() || "{}");
     return json(201, { id: "m-restored", name: seen.restoreBody.name, state: "stopped" });
   }
-  if (method === "POST" && url === "/v1/machines/m-restored/start") {
+  if (method === "POST" && url === "/v1/machines/m-restored/start?waitReady=true") {
     return json(200, { id: "m-restored", state: "started" });
   }
   if (method === "POST" && url === "/v1/machines/m1/port-links") {
@@ -565,7 +565,7 @@ const server = createServer(async (req, res) => {
     return json(200, { state: "stopped" });
   if (method === "POST" && url === "/v1/machines/m1/pause")
     return json(200, { state: "paused" });
-  if (method === "POST" && url === "/v1/machines/m1/resume")
+  if (method === "POST" && url === "/v1/machines/m1/resume?waitReady=true")
     return json(200, { state: "started" });
   if (method === "DELETE" && url === "/v1/machines/m1") {
     res.writeHead(204);

@@ -36,7 +36,7 @@ class Handler(BaseHTTPRequestHandler):
             self.rfile.read(n)
             # No ports on the record.
             return self._send(201, json.dumps({"id": MID, "name": "np", "state": "stopped", "ports": []}).encode())
-        if self.path == f"/v1/machines/{MID}/start":
+        if self.path == f"/v1/machines/{MID}/start?waitReady=true":
             return self._send(200, json.dumps({"id": MID, "state": "starting"}).encode())
         if self.path == f"/v1/machines/{MID}/exec":
             # The readiness probe: agent reachable → 200.

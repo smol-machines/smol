@@ -40,7 +40,7 @@ def test_create_uses_long_timeout_for_cloud_start() -> None:
         assert starts == [
             (
                 "/v1/machines/mach-large/start"
-                + ("?forkable=true" if forkable else ""),
+                + ("?forkable=true&waitReady=true" if forkable else "?waitReady=true"),
                 transport.CLOUD_START_TIMEOUT_S,
             )
         ]
@@ -51,7 +51,7 @@ def test_resume_uses_long_timeout_for_cloud_start() -> None:
 
     def fetch(base_url, api_key, method, path, **kwargs):
         assert method == "POST"
-        assert path == "/v1/machines/mach-large/start"
+        assert path == "/v1/machines/mach-large/start?waitReady=true"
         starts.append(kwargs.get("timeout", transport.CLOUD_TIMEOUT_S))
         return {"id": "mach-large", "state": "started"}
 

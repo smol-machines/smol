@@ -169,14 +169,14 @@ impl Transport for CloudTransport {
     }
 
     fn start(&self) -> Result<()> {
-        self.client.start(&self.id, false)?;
+        self.client.start_ready(&self.id)?;
         self.wait_until_ready(ReadyOptions::default())
     }
 
     fn start_branchable(&self) -> Result<()> {
         // Branchability is a create-time property the control plane persists;
         // this only asks the boot to use cloneable guest RAM.
-        self.client.start(&self.id, true)?;
+        self.client.start_branchable_ready(&self.id)?;
         self.wait_until_ready(ReadyOptions::default())
     }
 
@@ -209,7 +209,7 @@ impl Transport for CloudTransport {
     }
 
     fn resume(&self) -> Result<()> {
-        self.client.resume(&self.id)?;
+        self.client.resume_ready(&self.id)?;
         self.wait_until_ready(ReadyOptions::default())
     }
 
@@ -618,7 +618,12 @@ pub(crate) fn create(
     // The cloud may auto-start, and readiness is the real gate, so a failed
     // start is remembered rather than raised. It only surfaces if readiness
     // also fails — the machine record carries no error detail of its own.
-    let start_error = client.start(&transport.id, branchable).err();
+    let start_error = match (wait_for_ports, branchable) {
+        (true, true) => client.start_branchable_ready(&transport.id),
+        (true, false) => client.start_ready(&transport.id),
+        (false, _) => client.start(&transport.id, branchable),
+    }
+    .err();
 
     let ready = if wait_for_ports {
         transport.wait_until_ready(ReadyOptions::default())

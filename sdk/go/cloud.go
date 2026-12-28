@@ -29,6 +29,11 @@ const (
 	// cloudStartTimeout: starting can include a cold image pull, so this
 	// long-running operation gets the same window as checkpoint restore.
 	cloudStartTimeout = 30 * time.Minute
+	// waitReady goes on a start or resume that waitForReady follows: the
+	// control plane then checks readiness at once and answers with it, instead
+	// of leaving it to a periodic pass seconds later. It bounds the wait, so
+	// the poll still decides.
+	waitReady = "?waitReady=true"
 	// noPortReadyProbeGrace: before probing the guest agent of a machine with
 	// no published port, give `ready` time to flip first, so the probe stays a
 	// last resort.
@@ -961,7 +966,7 @@ func (t *cloudTransport) resume(ctx context.Context, interceptor *EgressIntercep
 	if interceptor != nil {
 		return notSupported("EgressInterceptor is local-only.")
 	}
-	if _, err := cloudDo(ctx, t.conn, "POST", t.path("/resume"), fetchOpts{timeout: cloudStartTimeout}); err != nil {
+	if _, err := cloudDo(ctx, t.conn, "POST", t.path("/resume"+waitReady), fetchOpts{timeout: cloudStartTimeout}); err != nil {
 		return err
 	}
 	return waitForReady(ctx, t.conn, t.id, WaitReadyOptions{})
@@ -971,7 +976,7 @@ func (t *cloudTransport) start(ctx context.Context, interceptor *EgressIntercept
 	if interceptor != nil {
 		return notSupported("EgressInterceptor is local-only.")
 	}
-	if _, err := cloudDo(ctx, t.conn, "POST", t.path("/start"), fetchOpts{timeout: cloudStartTimeout}); err != nil {
+	if _, err := cloudDo(ctx, t.conn, "POST", t.path("/start"+waitReady), fetchOpts{timeout: cloudStartTimeout}); err != nil {
 		return err
 	}
 	return waitForReady(ctx, t.conn, t.id, WaitReadyOptions{})
@@ -1710,10 +1715,10 @@ func createCloud(ctx context.Context, cfg MachineConfig, c ConnectOptions) (tran
 	}
 	// The machine exists now; if start or readiness fails, delete it so it
 	// does not leak (and bill) as an orphan.
-	startPath := "/v1/machines/" + id + "/start"
+	startPath := "/v1/machines/" + id + "/start" + waitReady
 	if cfg.Branchable {
 		// A branch source boots with cloneable guest RAM.
-		startPath += "?forkable=true"
+		startPath += "&forkable=true"
 	}
 	var startErr error
 	if _, err := cloudDo(ctx, conn, "POST", startPath, fetchOpts{timeout: cloudStartTimeout}); err != nil {
@@ -1858,7 +1863,7 @@ func restoreCloud(ctx context.Context, checkpoint, name string, c ConnectOptions
 	if err := cloudJSON(ctx, conn, "POST", "/v1/checkpoints/"+encodeURIComponent(id)+"/restore", fetchOpts{json: body}, &created); err != nil {
 		return nil, err
 	}
-	_, err = cloudDo(ctx, conn, "POST", "/v1/machines/"+created.ID+"/start", fetchOpts{timeout: 30 * time.Minute})
+	_, err = cloudDo(ctx, conn, "POST", "/v1/machines/"+created.ID+"/start"+waitReady, fetchOpts{timeout: 30 * time.Minute})
 	if err == nil {
 		err = waitForReady(ctx, conn, created.ID, WaitReadyOptions{})
 	}
