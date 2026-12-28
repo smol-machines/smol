@@ -37,6 +37,9 @@ impl StatusCmd {
         let name = handle;
 
         let manager = common::get_manager(&name)?;
+        // Connecting makes this manager own the VM, and Drop stops a VM it owns:
+        // a print that fails below must not stop the machine.
+        manager.detach();
         let is_running = manager.try_connect_existing().is_some();
 
         // Try to get record from DB for richer info
@@ -85,9 +88,6 @@ impl StatusCmd {
             println!("Machine '{}': not running", name);
         }
 
-        if is_running {
-            manager.detach();
-        }
         Ok(())
     }
 
