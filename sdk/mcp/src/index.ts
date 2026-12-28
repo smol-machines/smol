@@ -193,6 +193,7 @@ server.registerTool(
     title: "Create a machine",
     description:
       "Boot an isolated Linux microVM from a container image and, optionally, copy a host directory into it as /workspace. Returns the machine name used by every other tool. Network is on by default; pass allowHosts to restrict egress to named hosts.",
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
     inputSchema: {
       name: z.string().optional().describe("Machine name (generated when omitted)."),
       image: z
@@ -282,6 +283,7 @@ server.registerTool(
   {
     title: "Set a machine's credentials",
     description: `Replace the credentials attached to a machine with exactly these names, while it runs: an added one is usable on its next request, one left out stops working. The machine sees only a placeholder variable; the real value is added to HTTPS requests to that credential's hosts. ${offeredDescription}`,
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
     inputSchema: {
       machine: z.string(),
       credentials: z.array(z.string()).describe("Every credential name the machine should have; [] removes them all."),
@@ -304,6 +306,7 @@ server.registerTool(
     title: "Run a command",
     description:
       "Run a shell command inside a machine (via `sh -lc`) and return its exit code, stdout and stderr. Long outputs are cut at 64 KiB per stream.",
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false },
     inputSchema: {
       machine: z.string(),
       command: z.string().describe("Shell command line."),
@@ -355,6 +358,7 @@ server.registerTool(
     title: "Branch a machine",
     description:
       "Fork a running machine into an independent child that continues from the exact same state: same files, same processes, same memory. Takes about a tenth of a second and costs only what the child later changes. Use it before a risky or exploratory step, then keep working in the child or smol_delete it. The child is itself branchable.",
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
     inputSchema: {
       source: z.string(),
       name: z.string().optional().describe("Child name (default: `<source>-b<n>`)."),
@@ -381,6 +385,7 @@ server.registerTool(
     title: "Save a checkpoint",
     description:
       "Save a machine's complete state (RAM, processes, disks) to a checkpoint you can later smol_restore into a new machine. The machine keeps running.",
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
     inputSchema: {
       machine: z.string(),
       output: z
@@ -413,6 +418,7 @@ server.registerTool(
     title: "Restore a checkpoint",
     description:
       "Start a new machine from a checkpoint saved with smol_checkpoint. This is how you rewind: the restored machine is the saved state, processes included, and is branchable.",
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
     inputSchema: {
       checkpoint: z.string().describe("Checkpoint path (local) or checkpoint id (cloud)."),
       name: z.string().optional(),
@@ -436,6 +442,8 @@ server.registerTool(
   {
     title: "Read a file",
     description: "Read a text file from a machine (cut at 256 KiB).",
+    // Not read-only: reaching a stopped machine starts it.
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
     inputSchema: { machine: z.string(), path: z.string() },
   },
   async (args) => {
@@ -456,6 +464,7 @@ server.registerTool(
   {
     title: "Write a file",
     description: "Write a text file into a machine, creating parent directories.",
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
     inputSchema: {
       machine: z.string(),
       path: z.string(),
@@ -481,6 +490,8 @@ server.registerTool(
     title: "Copy out of a machine",
     description:
       "Copy a directory (or file) from a machine to a host directory. Use it to bring a branch's results back after reviewing them; nothing leaves a machine unless you call this. Only regular files and directories are written, never through a symlink; links, devices and FIFOs in the machine are skipped and listed.",
+    // Overwrites host files, with whatever the machine holds at each call.
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false },
     inputSchema: {
       machine: z.string(),
       guestPath: z.string().describe("Directory or file inside the machine."),
@@ -522,6 +533,7 @@ server.registerTool(
   {
     title: "List machines",
     description: "List machines on the current target with their state.",
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
     inputSchema: {},
   },
   async () => {
@@ -540,6 +552,7 @@ server.registerTool(
     title: "Set a machine's network policy",
     description:
       "Change what an existing machine may reach outbound, without creating a new one. `allow-all` opens egress, `deny-all` blocks it, and an allow list limits it to `allowHosts` (exact names, or `*.domain` for subdomains only) and `allowCidrs`. On the cloud a running machine takes a new allow list at once; switching it to or from allow-all needs it stopped first, and deny-all is refused once the machine has run (use an allow list instead). Locally the machine must be stopped.",
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
     inputSchema: {
       machine: z.string(),
       policy: z.union([
@@ -568,6 +581,8 @@ server.registerTool(
     title: "Publish a port",
     description:
       "Expose a guest TCP port of an existing machine, running or stopped, without creating a new one or restarting it. Returns the mapping in effect; on the cloud the machine's node picks the host port, and the port is reached through the machine's URL.",
+    // Not idempotent: locally each call opens another host port.
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
     inputSchema: { machine: z.string(), guest: z.number().int().min(1).max(65535) },
   },
   async (args) => {
@@ -585,6 +600,7 @@ server.registerTool(
   {
     title: "Unpublish a port",
     description: "Stop exposing a guest TCP port of an existing machine. Connections already open carry on.",
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
     inputSchema: { machine: z.string(), guest: z.number().int().min(1).max(65535) },
   },
   async (args) => {
@@ -604,6 +620,7 @@ server.registerTool(
     title: "Delete a machine",
     description:
       "Delete a machine or discard a branch. A source with live branches must have them deleted first.",
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
     inputSchema: { machine: z.string() },
   },
   async (args) => {
