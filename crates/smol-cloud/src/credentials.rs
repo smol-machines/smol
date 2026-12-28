@@ -128,6 +128,13 @@ impl Credentials {
         &self.base_url
     }
 
+    /// The web page of a machine, opening on its terminal. `None` for any other
+    /// control plane, whose console, if it has one, is not ours to guess.
+    pub fn machine_page(&self, id: &str) -> Option<String> {
+        (self.base_url == DEFAULT_BASE_URL)
+            .then(|| format!("https://smolmachines.com/console/machines/{id}?terminal=1"))
+    }
+
     /// The API key, as of now. A CLI session's key changes when it is renewed,
     /// so read it per request rather than keeping a copy.
     pub fn api_key(&self) -> String {
@@ -505,6 +512,18 @@ fn parse_rfc3339_secs(stamp: &str) -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_machine_has_a_page_on_the_public_cloud_only() {
+        let page = |url: &str| Credentials::new(url, "smk_test").machine_page("mach-1");
+        let expected = "https://smolmachines.com/console/machines/mach-1?terminal=1";
+        assert_eq!(page(DEFAULT_BASE_URL).as_deref(), Some(expected));
+        assert_eq!(
+            page(&format!("{DEFAULT_BASE_URL}/")).as_deref(),
+            Some(expected)
+        );
+        assert_eq!(page("https://cloud.test"), None);
+    }
 
     #[test]
     fn only_the_cloud_table_is_read() {
