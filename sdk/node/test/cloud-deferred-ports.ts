@@ -5,11 +5,11 @@ import type { AddressInfo } from 'node:net';
 import { Machine } from '../index';
 
 let nextId = 0;
-const records = new Map<string, { listener: boolean; probes: number; deleted: boolean }>();
+const records = new Map<string, { listener: boolean; probes: number; deleted: boolean; start?: string }>();
 const server = createServer((req, res) => {
   const url = req.url ?? '';
   const method = req.method ?? 'GET';
-  const match = /^\/v1\/machines\/([^/]+)(?:\/(start|exec))?$/.exec(url);
+  const match = /^\/v1\/machines\/([^/]+)(?:\/(start|exec))?(\?.*)?$/.exec(url);
   const json = (status: number, body: unknown) => {
     res.writeHead(status, { 'content-type': 'application/json' });
     res.end(JSON.stringify(body));
@@ -27,7 +27,10 @@ const server = createServer((req, res) => {
     id, name: id, state: 'started', ready: record.listener,
     ports: [{ port: 18999, hostPort: 18999 }],
   });
-  if (method === 'POST' && match[2] === 'start') return json(200, { state: 'starting' });
+  if (method === 'POST' && match[2] === 'start') {
+    record.start = match[3] ?? '';
+    return json(200, { state: 'starting' });
+  }
   if (method === 'POST' && match[2] === 'exec') {
     record.probes++;
     // A started machine may still have an agent that cannot execute commands.
@@ -50,6 +53,7 @@ async function main(): Promise<void> {
     const machine = await Machine.create({ image: 'alpine', waitForPorts: false, ports: [{ guest: 18999 }] }, conn);
     const record = records.get(machine.id)!;
     assert.equal(record.listener, false, 'created before port opens');
+    assert.equal(record.start, '', 'start is not held for a port the caller does not wait for');
     assert.equal(record.probes, 2, 'waited for a successful guest-agent command');
     assert.equal((await machine.exec(['sh', '-c', 'echo ok'])).exitCode, 0);
     record.listener = true;
@@ -73,6 +77,7 @@ async function main(): Promise<void> {
     assert.equal(pending.probes, 0, 'default path does not bypass port readiness');
     pending.listener = true;
     const defaultMachine = await defaultCreate;
+    assert.equal(pending.start, '?waitReady=true', 'a start that is waited for asks for readiness');
     await defaultMachine.delete();
 
     const existing = `deferred-${++nextId}`;

@@ -672,7 +672,7 @@ impl Machine {
         // Same bargain as create: if it cannot be made ready, do not hand back
         // a machine that quietly bills.
         if let Err(error) = client
-            .start(&restored.id, false)
+            .start_ready(&restored.id)
             .and_then(|()| client.wait_until_ready(&restored.id, READY_TIMEOUT, READY_INTERVAL))
         {
             let _ = client.delete(&restored.id);
@@ -751,7 +751,7 @@ impl Machine {
             restored.id.clone(),
         );
         if let Err(error) = client
-            .start(&restored.id, false)
+            .start_ready(&restored.id)
             .and_then(|()| client.wait_until_ready(&restored.id, READY_TIMEOUT, READY_INTERVAL))
         {
             let _ = client.delete(&restored.id);

@@ -256,7 +256,7 @@ fn pause_and_resume_use_saved_execution_routes() {
             Box::new(|_| Reply::json(r#"{"state":"paused"}"#)),
         ),
         (
-            "POST /v1/machines/m-1/resume",
+            "POST /v1/machines/m-1/resume?waitReady=true",
             Box::new(|_| Reply::json(ready_machine("m-1"))),
         ),
     ]));
@@ -273,7 +273,7 @@ fn creating_on_the_cloud_sends_the_image_starts_it_and_waits_for_ready() {
             Box::new(|_| Reply::json(ready_machine("m-1"))),
         ),
         (
-            "POST /v1/machines/m-1/start",
+            "POST /v1/machines/m-1/start?waitReady=true",
             Box::new(|_| Reply::status(204, "")),
         ),
         (
@@ -311,7 +311,9 @@ fn creating_on_the_cloud_sends_the_image_starts_it_and_waits_for_ready() {
     // Not branchable, so the flag is absent rather than false.
     assert!(body.get("forkable").is_none());
 
-    assert!(sent.iter().any(|r| r.path == "/v1/machines/m-1/start"));
+    assert!(sent
+        .iter()
+        .any(|r| r.path == "/v1/machines/m-1/start?waitReady=true"));
 }
 
 #[test]
@@ -322,7 +324,7 @@ fn create_can_wait_for_exec_without_waiting_for_a_service() {
             Box::new(|_| Reply::json(ready_machine("m-exec"))),
         ),
         (
-            "POST /v1/machines/m-exec/start",
+            "POST /v1/machines/m-exec/start?waitReady=true",
             Box::new(|_| Reply::status(204, "")),
         ),
         (
@@ -348,7 +350,7 @@ fn a_branchable_machine_asks_for_it_at_create_time_and_again_at_start() {
             Box::new(|_| Reply::json(ready_machine("m-2"))),
         ),
         (
-            "POST /v1/machines/m-2/start?forkable=true",
+            "POST /v1/machines/m-2/start?forkable=true&waitReady=true",
             Box::new(|_| Reply::status(204, "")),
         ),
         (
@@ -370,7 +372,7 @@ fn a_branchable_machine_asks_for_it_at_create_time_and_again_at_start() {
     assert_eq!(create["branchable"], true);
     assert!(sent
         .iter()
-        .any(|r| r.path == "/v1/machines/m-2/start?forkable=true"));
+        .any(|r| r.path == "/v1/machines/m-2/start?forkable=true&waitReady=true"));
 }
 
 #[test]
@@ -381,7 +383,7 @@ fn a_machine_that_never_becomes_ready_is_deleted_rather_than_left_billing() {
             Box::new(|_| Reply::json(ready_machine("m-3"))),
         ),
         (
-            "POST /v1/machines/m-3/start",
+            "POST /v1/machines/m-3/start?waitReady=true",
             Box::new(|_| Reply::status(500, r#"{"error":"no capacity"}"#)),
         ),
         (
@@ -765,7 +767,7 @@ fn readiness_falls_back_to_the_agent_when_no_port_is_published() {
             }),
         ),
         (
-            "POST /v1/machines/m-10/start",
+            "POST /v1/machines/m-10/start?waitReady=true",
             Box::new(|_| Reply::status(204, "")),
         ),
         (
@@ -859,7 +861,7 @@ fn a_cloud_capture_can_be_restored_into_a_new_machine() {
             Box::new(|_| Reply::json(ready_machine("m-restored"))),
         ),
         (
-            "POST /v1/machines/m-restored/start",
+            "POST /v1/machines/m-restored/start?waitReady=true",
             Box::new(|_| Reply::status(204, "")),
         ),
         (
@@ -882,7 +884,7 @@ fn a_cloud_capture_can_be_restored_into_a_new_machine() {
     // Unlike the local restore, this leaves a machine that is ready to work.
     assert!(sent
         .iter()
-        .any(|r| r.path == "/v1/machines/m-restored/start"));
+        .any(|r| r.path == "/v1/machines/m-restored/start?waitReady=true"));
 }
 
 #[test]
@@ -893,7 +895,7 @@ fn a_restore_that_never_becomes_ready_is_deleted_rather_than_left_billing() {
             Box::new(|_| Reply::json(ready_machine("m-doomed"))),
         ),
         (
-            "POST /v1/machines/m-doomed/start",
+            "POST /v1/machines/m-doomed/start?waitReady=true",
             Box::new(|_| Reply::status(204, "")),
         ),
         (
@@ -977,7 +979,7 @@ fn an_architecture_and_a_command_reach_the_control_plane() {
             Box::new(|_| Reply::json(ready_machine("m-arm"))),
         ),
         (
-            "POST /v1/machines/m-arm/start?forkable=true",
+            "POST /v1/machines/m-arm/start?forkable=true&waitReady=true",
             Box::new(|_| Reply::status(204, "")),
         ),
         (
@@ -1245,7 +1247,7 @@ fn network_off_is_sent_as_blocked_and_a_machine_user_is_refused() {
             Box::new(|_| Reply::json(ready_machine("m-n"))),
         ),
         (
-            "POST /v1/machines/m-n/start",
+            "POST /v1/machines/m-n/start?waitReady=true",
             Box::new(|_| Reply::status(204, "")),
         ),
         (
@@ -1394,7 +1396,7 @@ fn creating_on_the_cloud_sends_labels() {
             Box::new(|_| Reply::json(ready_machine("m-8"))),
         ),
         (
-            "POST /v1/machines/m-8/start",
+            "POST /v1/machines/m-8/start?waitReady=true",
             Box::new(|_| Reply::status(204, "")),
         ),
         (
@@ -1424,7 +1426,7 @@ fn a_cache_slot_is_created_and_a_restore_fills_it_with_another_cache() {
             Box::new(|_| Reply::json(ready_machine("m-base"))),
         ),
         (
-            "POST /v1/machines/m-base/start",
+            "POST /v1/machines/m-base/start?waitReady=true",
             Box::new(|_| Reply::status(204, "")),
         ),
         (
@@ -1436,7 +1438,7 @@ fn a_cache_slot_is_created_and_a_restore_fills_it_with_another_cache() {
             Box::new(|_| Reply::json(ready_machine("m-proj"))),
         ),
         (
-            "POST /v1/machines/m-proj/start",
+            "POST /v1/machines/m-proj/start?waitReady=true",
             Box::new(|_| Reply::status(204, "")),
         ),
         (

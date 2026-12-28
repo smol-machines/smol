@@ -173,7 +173,7 @@ func (m *mockCloud) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		b := readJSON()
 		m.bodies["restore"] = b
 		reply(201, map[string]any{"id": "m-restored", "name": b["name"], "state": "stopped"})
-	case method == "POST" && url == "/v1/machines/m-restored/start":
+	case method == "POST" && url == "/v1/machines/m-restored/start?waitReady=true":
 		reply(200, map[string]any{"id": "m-restored", "state": "started"})
 	case method == "POST" && url == "/v1/machines/m1/branches/batch":
 		b := readJSON()
@@ -284,7 +284,7 @@ func (m *mockCloud) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		reply(200, map[string]any{"state": "stopped"})
 	case method == "POST" && url == "/v1/machines/m1/pause":
 		reply(200, map[string]any{"state": "paused"})
-	case method == "POST" && url == "/v1/machines/m1/resume":
+	case method == "POST" && url == "/v1/machines/m1/resume?waitReady=true":
 		reply(200, map[string]any{"state": "started"})
 	case method == "DELETE" && url == "/v1/machines/m1":
 		noContent()
@@ -351,6 +351,7 @@ func TestCloudMock(t *testing.T) {
 	check("ReadyAt reads the readiness timestamp", at.Equal(time.Date(2026, 7, 22, 20, 1, 41, 152_000_000, time.UTC)), at)
 	must(m.WaitUntilReady(ctx, WaitReadyOptions{Timeout: 2 * time.Second, Interval: 50 * time.Millisecond}))
 	check("branchable start passes ?forkable=true", strings.Contains(mock.str("startUrl"), "forkable=true"), mock.str("startUrl"))
+	check("start asks the control plane to check readiness", strings.Contains(mock.str("startUrl"), "waitReady=true"), mock.str("startUrl"))
 
 	// Connect only attaches; started with ready=false is not usable yet.
 	connected, err := Connect(ctx, "m-wait", conn)

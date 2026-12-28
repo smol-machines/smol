@@ -1152,6 +1152,10 @@ export function checkCloudFileSize(path: string, bytes: number): void {
 // give this explicitly long-running operation the same bounded window already
 // used by checkpoint restore.
 const CLOUD_START_TIMEOUT_MS = 30 * 60 * 1_000;
+// Sent on a start or resume that `waitForReady` follows: the control plane then
+// checks readiness at once and answers with it, instead of leaving it to a
+// periodic pass seconds later. It bounds the wait, so the poll still decides.
+const WAIT_READY = "?waitReady=true";
 // Grace before falling back to the guest-agent probe for a machine with no
 // published port: give `ready` time to flip first, so the probe stays a last
 // resort and never preempts a machine legitimately about to become ready.
@@ -2292,7 +2296,7 @@ class CloudTransport implements Transport {
 
   async resume(interceptor?: EgressInterceptor, waitUntilReady = true): Promise<void> {
     if (interceptor) throw new NotSupportedError("egressInterceptor is local-only.");
-    await cloudFetch(this.conn, "POST", `/v1/machines/${this.id}/resume`, {
+    await cloudFetch(this.conn, "POST", `/v1/machines/${this.id}/resume${waitUntilReady ? WAIT_READY : ""}`, {
       timeoutMs: CLOUD_START_TIMEOUT_MS,
       idempotent: true,
     });
@@ -2302,7 +2306,7 @@ class CloudTransport implements Transport {
   async start(interceptor?: EgressInterceptor, waitUntilReady = true): Promise<void> {
     if (interceptor) throw new NotSupportedError("egressInterceptor is local-only.");
     // Resume a stopped machine, then wait for its agent so the handle is usable.
-    await cloudFetch(this.conn, "POST", `/v1/machines/${this.id}/start`, {
+    await cloudFetch(this.conn, "POST", `/v1/machines/${this.id}/start${waitUntilReady ? WAIT_READY : ""}`, {
       timeoutMs: CLOUD_START_TIMEOUT_MS,
       idempotent: true,
     });
@@ -2897,7 +2901,12 @@ export async function makeTransport(
       // Best-effort start (cloud may auto-start; waitForReady is the gate).
       // A forkable golden boots with cloneable guest RAM (memfd) so it can later
       // be forked with Machine.fork (live-RAM CoW, RL rollouts).
-      const startPath = `/v1/machines/${id}/start${resolveBranchable(config) ? "?forkable=true" : ""}`;
+      const waitForPorts = (config.waitForPorts ?? conn.waitForPorts) !== false;
+      const params = new URLSearchParams();
+      if (resolveBranchable(config)) params.set("forkable", "true");
+      if (waitForPorts) params.set("waitReady", "true");
+      const query = params.toString();
+      const startPath = `/v1/machines/${id}/start${query && `?${query}`}`;
       try {
         await cloudFetch(cloudConn, "POST", startPath, {
           timeoutMs: CLOUD_START_TIMEOUT_MS,
@@ -2909,7 +2918,7 @@ export async function makeTransport(
         startError = e instanceof Error ? e.message : String(e);
       }
       try {
-        await waitForReady(cloudConn, id, 120_000, 1_000, (config.waitForPorts ?? conn.waitForPorts) !== false);
+        await waitForReady(cloudConn, id, 120_000, 1_000, waitForPorts);
       } catch (e) {
         if (startError !== undefined && e instanceof SmolError)
           throw new SmolError(
@@ -3292,7 +3301,7 @@ export async function restoreCheckpointTransport(
   );
   const id = created.id;
   try {
-    await cloudFetch(cloudConn, "POST", `/v1/machines/${id}/start`, {
+    await cloudFetch(cloudConn, "POST", `/v1/machines/${id}/start${WAIT_READY}`, {
       timeoutMs: 30 * 60 * 1_000,
     });
     await waitForReady(cloudConn, id);

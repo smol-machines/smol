@@ -28,7 +28,7 @@ const server = createServer((req, res) => {
     res.end(JSON.stringify(obj));
   };
   if (method === 'POST' && url === '/v1/machines') return json(201, { id: 'mX', name: 'boom', state: 'stopped' });
-  if (method === 'POST' && url === '/v1/machines/mX/start') return json(500, { error: REASON });
+  if (method === 'POST' && url === '/v1/machines/mX/start?waitReady=true') return json(500, { error: REASON });
   if (method === 'GET' && url === '/v1/machines/mX') return json(200, { id: 'mX', state: 'error' });
   if (method === 'DELETE' && url === '/v1/machines/mX') { seen.deleted = true; res.writeHead(204); return res.end(); }
   res.writeHead(404); res.end('no route');

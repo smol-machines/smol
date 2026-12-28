@@ -27,7 +27,7 @@ const server = createServer((req, res) => {
     res.end(JSON.stringify(obj));
   };
   if (method === 'POST' && url === '/v1/machines') return json(201, { id: 'mX', name: 'np', state: 'stopped', ports: [] });
-  if (method === 'POST' && url === '/v1/machines/mX/start') return json(200, { state: 'starting' });
+  if (method === 'POST' && url === '/v1/machines/mX/start?waitReady=true') return json(200, { state: 'starting' });
   if (method === 'POST' && url === '/v1/machines/mX/exec') { seen.execProbe = true; return json(200, { exitCode: 0, stdout: '', stderr: '' }); }
   // started, but `ready` STAYS false and there are no ports.
   if (method === 'GET' && url === '/v1/machines/mX') return json(200, { id: 'mX', state: 'started', ready: false, ports: [] });

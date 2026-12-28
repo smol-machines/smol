@@ -84,6 +84,10 @@ def _transfer_timeout(nbytes: int) -> float:
 # give this explicitly long-running operation the same bounded window already
 # used by checkpoint restore.
 CLOUD_START_TIMEOUT_S = 30 * 60.0
+# Sent on a start or resume that `_wait_for_ready` follows: the control plane
+# then checks readiness at once and answers with it, instead of leaving it to a
+# periodic pass seconds later. It bounds the wait, so the poll still decides.
+_WAIT_READY = "?waitReady=true"
 # Grace before falling back to the guest-agent probe for a machine with no
 # published port: give the `ready` flag time to flip first, so the probe stays a
 # last resort and never preempts a machine that is legitimately about to become
@@ -1720,7 +1724,7 @@ class CloudTransport:
         if interceptor is not None:
             raise NotSupportedError("egress_interceptor is local-only")
         _cloud_fetch(
-            self._base, self._key, "POST", f"/v1/machines/{self._id}/resume",
+            self._base, self._key, "POST", f"/v1/machines/{self._id}/resume{_WAIT_READY if wait_until_ready else ''}",
             timeout=CLOUD_START_TIMEOUT_S, idempotent=True,
         )
         if wait_until_ready:
@@ -1816,7 +1820,7 @@ class CloudTransport:
             self._base,
             self._key,
             "POST",
-            f"/v1/machines/{self._id}/start",
+            f"/v1/machines/{self._id}/start{_WAIT_READY if wait_until_ready else ''}",
             timeout=CLOUD_START_TIMEOUT_S,
             idempotent=True,
         )
@@ -3025,9 +3029,14 @@ def make_transport(config: MachineConfig, conn: Optional[ConnectOptions] = None)
         # before propagating — otherwise it leaks (and bills) as an orphan.
         # A forkable golden boots with its guest RAM in a cloneable memfd so it
         # can later be forked with Machine.fork (live-RAM CoW, RL rollouts).
-        start_path = f"/v1/machines/{machine_id}/start"
+        params = {}
         if config.forkable:
-            start_path += "?forkable=true"
+            params["forkable"] = "true"
+        if config.wait_for_ports:
+            params["waitReady"] = "true"
+        start_path = f"/v1/machines/{machine_id}/start"
+        if params:
+            start_path += "?" + urllib.parse.urlencode(params)
         start_error: Optional[str] = None
         try:
             try:
@@ -3683,7 +3692,7 @@ def restore_checkpoint_transport(
             base_url,
             api_key,
             "POST",
-            f"/v1/machines/{machine_id}/start",
+            f"/v1/machines/{machine_id}/start{_WAIT_READY}",
             timeout=30 * 60,
         )
         _wait_for_ready(base_url, api_key, machine_id)

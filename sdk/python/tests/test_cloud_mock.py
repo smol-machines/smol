@@ -211,7 +211,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(201, json.dumps({
                 "id": "mach-restored", "name": captured["restore_body"]["name"], "state": "stopped"
             }).encode())
-        if self.path == "/v1/machines/mach-restored/start":
+        if self.path == "/v1/machines/mach-restored/start?waitReady=true":
             return self._send(200, json.dumps({"id": "mach-restored", "state": "started"}).encode())
         if self.path == f"/v1/machines/{MACHINE_ID}/port-links":
             captured["port_links_posts"] = captured.get("port_links_posts", 0) + 1

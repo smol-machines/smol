@@ -525,6 +525,16 @@ impl Client {
         )
     }
 
+    /// [`Self::start_ready`] with cloneable guest RAM.
+    pub fn start_branchable_ready(&self, id: &str) -> Result<()> {
+        self.empty(
+            reqwest::Method::POST,
+            &format!("/v1/machines/{id}/start?forkable=true&waitReady=true"),
+            Body::None,
+            START_TIMEOUT,
+        )
+    }
+
     /// Start a machine. `branchable` asks for cloneable guest RAM.
     pub fn start(&self, id: &str, branchable: bool) -> Result<()> {
         let path = if branchable {
@@ -608,6 +618,17 @@ impl Client {
             &format!("/v1/machines/{}/pause", encode_path(id)),
             Body::None,
             REQUEST_TIMEOUT,
+        )
+    }
+
+    /// Resume saved execution in the same machine and return once it is ready,
+    /// with the same bounded wait as [`Self::start_ready`].
+    pub fn resume_ready(&self, id: &str) -> Result<()> {
+        self.empty(
+            reqwest::Method::POST,
+            &format!("/v1/machines/{id}/resume?waitReady=true"),
+            Body::None,
+            START_TIMEOUT,
         )
     }
 
