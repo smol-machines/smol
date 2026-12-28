@@ -782,8 +782,13 @@ impl ExecCmd {
             #[cfg(unix)]
             let mut winch =
                 tokio::signal::unix::signal(tokio::signal::unix::SignalKind::window_change())?;
+            #[cfg(unix)]
+            let mut window_closed =
+                tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup())?;
             #[cfg(not(unix))]
             let mut winch = WinchStub;
+            #[cfg(not(unix))]
+            let mut window_closed = WinchStub;
             let mut backoff = smol_cloud::resumable::Backoff::default();
 
             let code = 'session: loop {
@@ -844,6 +849,18 @@ impl ExecCmd {
                                 }
                             }
                         },
+                        // The window is gone, not the network: end the session
+                        // now rather than have the cloud hold it for a client
+                        // that will not come back.
+                        _ = window_closed.recv() => {
+                            let end = format!("{endpoint}/v1/machines/{id}/execs/{exec_id}");
+                            let _ = http
+                                .delete(&end)
+                                .timeout(Duration::from_secs(5))
+                                .send()
+                                .await;
+                            break 'session 129;
+                        }
                         _ = winch.recv() => {
                             if let Some((c, r)) = terminal::get_terminal_size() {
                                 let frame = format!("{{\"type\":\"resize\",\"cols\":{c},\"rows\":{r}}}");
