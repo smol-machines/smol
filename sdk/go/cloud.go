@@ -282,6 +282,7 @@ type machineInfo struct {
 		Type      string `json:"type"`
 		Reference string `json:"reference"`
 	} `json:"source"`
+	Labels map[string]string `json:"labels"`
 }
 
 func (m *machineInfo) nameOr(fallback string) string {
@@ -1773,12 +1774,14 @@ func listCloud(ctx context.Context, c ConnectOptions) ([]MachineSummary, error) 
 		created, _ := time.Parse(time.RFC3339Nano, m.CreatedAt)
 		s := MachineSummary{
 			Name: m.nameOr(m.ID), ID: m.ID, State: m.State,
-			// The cloud API carries no caller labels yet.
-			Labels:     map[string]string{},
+			Labels:     m.Labels,
 			Persistent: !m.Ephemeral,
 			// Remote machines never depend on a client process.
 			Detached:  true,
 			CreatedAt: created,
+		}
+		if s.Labels == nil {
+			s.Labels = map[string]string{}
 		}
 		if m.Source != nil && m.Source.Type == "image" {
 			s.Image = m.Source.Reference

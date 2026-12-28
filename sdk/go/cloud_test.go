@@ -690,6 +690,10 @@ func TestCloudEnvLabelsAndMetrics(t *testing.T) {
 			_, _ = io.WriteString(w, `{"machineId":"m1","at":"2026-11-23T10:00:00.000Z","state":"started","vcpus":2,"memoryLimitMb":4096,"cpuMillis":1500,"memoryMb":812,"rssMb":null}`)
 			return
 		}
+		if r.URL.Path == "/v1/machines" {
+			_, _ = io.WriteString(w, `[{"id":"m1","state":"started","labels":{"team":"infra"}},{"id":"m2","state":"started"}]`)
+			return
+		}
 		_, _ = io.WriteString(w, `{"id":"m1","state":"started"}`)
 	}))
 	defer srv.Close()
@@ -722,6 +726,15 @@ func TestCloudEnvLabelsAndMetrics(t *testing.T) {
 	}
 	if m.VCPUs != 2 || m.MemoryMB == nil || *m.MemoryMB != 812 || m.RSSMB != nil || m.DiskUsedMB != nil {
 		t.Fatalf("metrics = %+v; want vcpus 2, memory 812, rss and disk-used absent", m)
+	}
+
+	conn := &ConnectOptions{Target: TargetCloud, BaseURL: srv.URL, APIKey: "k"}
+	mine, err := List(ctx, conn, ListOptions{Labels: map[string]string{"team": "infra"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(mine) != 1 || mine[0].ID != "m1" || mine[0].Labels["team"] != "infra" {
+		t.Fatalf("List by label = %+v; want m1 with its labels", mine)
 	}
 }
 
