@@ -250,7 +250,7 @@ pub async fn list_machines(http: &reqwest::Client, endpoint: &str) -> Result<Vec
     // momentary 503 / connection reset during a rollover shouldn't fail `smol machine ls`).
     let resp = super::common::send_with_retry(http.get(format!("{}/v1/machines", endpoint)))
         .await
-        .with_context(|| format!("could not reach smolfleet control plane at {endpoint}"))?;
+        .with_context(|| format!("could not reach smol cloud at {endpoint}"))?;
     let resp = check_response(resp, "list machines").await?;
     let machines: Vec<CloudMachine> = resp.json().await?;
     tracing::debug!(count = machines.len(), "cloud response: machines listed");
@@ -526,7 +526,7 @@ mod best_effort_tests {
 // `smol cloud` command group — smolfleet (cloud) operations.
 // ---------------------------------------------------------------------------
 
-/// Manage machines deployed on the smolfleet cloud.
+/// Manage machines deployed on smol cloud.
 #[derive(Args, Debug)]
 pub struct CloudCmd {
     #[command(subcommand)]
@@ -535,16 +535,16 @@ pub struct CloudCmd {
 
 #[derive(Subcommand, Debug)]
 pub enum CloudSubcommand {
-    /// Deploy a machine to smolfleet
+    /// Deploy a machine to smol cloud
     Deploy(crate::commands::deploy::DeployCmd),
 
-    /// List deployed machines on smolfleet
+    /// List deployed machines on smol cloud
     Ls(crate::commands::machines::MachinesCmd),
 
-    /// Destroy a deployed machine on smolfleet
+    /// Destroy a deployed machine on smol cloud
     Rm(crate::commands::destroy::DestroyCmd),
 
-    /// Scale a machine on smolfleet
+    /// Scale a machine on smol cloud
     Scale(crate::commands::scale::ScaleCmd),
 
     /// Read back the output of a detached run (`smol cloud exec --detach`)
