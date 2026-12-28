@@ -110,6 +110,9 @@ impl MoveCmd {
         println!(
             "Moved '{name}' to Smol Cloud as '{cloud_name}' ({machine_id}), from checkpoint {checkpoint_id}"
         );
+        if let Some(page) = client.credentials().machine_page(&machine_id) {
+            println!("Continue in the browser: {page}");
+        }
         if self.keep_local {
             println!("'{name}' is still running here; the cloud copy is cloud/{cloud_name}.");
         } else {
