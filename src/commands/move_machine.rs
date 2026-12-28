@@ -68,13 +68,20 @@ impl MoveCmd {
         // while it keeps running.
         let staged = tempfile::Builder::new().prefix("smol-move-").tempdir()?;
         let artifact = staged.path().join(format!("{name}.checkpoint"));
+        // Every connection to the machine breaks in the move, which would end
+        // the terminals open in it. Not worth failing the move over: without
+        // this they end, as they always did.
+        let terminals = runtime.keep_terminals(name, true).unwrap_or(0);
         if self.keep_local {
             eprintln!("Checkpointing '{name}'...");
             let options = smolvm::portable_checkpoint::CaptureOptions {
                 rootfs_dir: Some(smolvm::agent::AgentManager::default_rootfs_path()?),
                 ..Default::default()
             };
-            runtime.checkpoint_machine(name, &artifact, &options)?;
+            let saved = runtime.checkpoint_machine(name, &artifact, &options);
+            // The copy has them now; here they go on ending with their window.
+            let _ = runtime.keep_terminals(name, false);
+            saved?;
         } else {
             eprintln!("Pausing '{name}' and saving its execution...");
             runtime.pause_machine(name)?;
@@ -112,6 +119,9 @@ impl MoveCmd {
         );
         if let Some(page) = client.credentials().machine_page(&machine_id) {
             println!("Continue in the browser: {page}");
+        }
+        if terminals > 0 {
+            println!("The next shell you open there picks up the terminal you left open here.");
         }
         if self.keep_local {
             println!("'{name}' is still running here; the cloud copy is cloud/{cloud_name}.");
