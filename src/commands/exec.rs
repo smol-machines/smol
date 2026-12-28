@@ -3,6 +3,7 @@
 use super::common;
 use clap::Args;
 use smolvm::agent::{AgentManager, ExecEvent, RunConfig};
+use smolvm::config::RecordState;
 use smolvm::db::SmolvmDb;
 use std::time::Duration;
 
@@ -125,6 +126,25 @@ async fn probe_cloud_user(
     let resp = super::cloud::check_response(resp, "exec").await?;
     let result: serde_json::Value = resp.json().await?;
     verify_cloud_user_echo(&result, user)
+}
+
+/// Name what closed a local session when it was its machine being paused, which
+/// is also how a move starts.
+fn session_ended(name: &str, error: smolvm::Error) -> anyhow::Error {
+    let paused = SmolvmDb::open()
+        .ok()
+        .and_then(|db| db.get_vm(name).ok().flatten())
+        .is_some_and(|record| {
+            record.paused_checkpoint.is_some()
+                || matches!(record.state, RecordState::Pausing | RecordState::Paused)
+        });
+    if !paused {
+        return error.into();
+    }
+    anyhow::anyhow!(
+        "'{name}' was paused or is moving. `smol machine shell --name {name}` opens a shell in it \
+         once it is running again"
+    )
 }
 
 impl ExecCmd {
@@ -291,7 +311,9 @@ impl ExecCmd {
                     .with_tty(self.tty)
                     .with_mounts(mount_bindings.clone())
                     .with_persistent_overlay(Some(overlay_owner.clone()));
-                let exit_code = client.run_interactive(config)?;
+                let exit_code = client
+                    .run_interactive(config)
+                    .map_err(|error| session_ended(&name, error))?;
                 manager.detach();
                 std::process::exit(exit_code);
             }
@@ -313,13 +335,15 @@ impl ExecCmd {
         } else {
             // Bare VM mode
             if self.interactive || self.tty {
-                let exit_code = client.vm_exec_interactive(
-                    command.clone(),
-                    env,
-                    self.workdir.clone(),
-                    timeout,
-                    self.tty,
-                )?;
+                let exit_code = client
+                    .vm_exec_interactive(
+                        command.clone(),
+                        env,
+                        self.workdir.clone(),
+                        timeout,
+                        self.tty,
+                    )
+                    .map_err(|error| session_ended(&name, error))?;
                 manager.detach();
                 std::process::exit(exit_code);
             }
@@ -758,8 +782,13 @@ impl ExecCmd {
             #[cfg(unix)]
             let mut winch =
                 tokio::signal::unix::signal(tokio::signal::unix::SignalKind::window_change())?;
+            #[cfg(unix)]
+            let mut window_closed =
+                tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup())?;
             #[cfg(not(unix))]
             let mut winch = WinchStub;
+            #[cfg(not(unix))]
+            let mut window_closed = WinchStub;
             let mut backoff = smol_cloud::resumable::Backoff::default();
 
             let code = 'session: loop {
@@ -820,6 +849,18 @@ impl ExecCmd {
                                 }
                             }
                         },
+                        // The window is gone, not the network: end the session
+                        // now rather than have the cloud hold it for a client
+                        // that will not come back.
+                        _ = window_closed.recv() => {
+                            let end = format!("{endpoint}/v1/machines/{id}/execs/{exec_id}");
+                            let _ = http
+                                .delete(&end)
+                                .timeout(Duration::from_secs(5))
+                                .send()
+                                .await;
+                            break 'session 129;
+                        }
                         _ = winch.recv() => {
                             if let Some((c, r)) = terminal::get_terminal_size() {
                                 let frame = format!("{{\"type\":\"resize\",\"cols\":{c},\"rows\":{r}}}");
