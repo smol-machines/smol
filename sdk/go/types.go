@@ -352,7 +352,7 @@ type MachineSummary struct {
 	State string
 	// Image is the base image, when the machine boots one.
 	Image string
-	// Labels given at create (local; empty on the cloud).
+	// Labels are the machine's caller metadata.
 	Labels map[string]string
 	// PID of the VM process while it runs (local; 0 otherwise).
 	PID int

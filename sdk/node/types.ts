@@ -326,7 +326,7 @@ export interface MachineSummary {
   state: string;
   /** Base image, when the machine boots one. */
   image?: string;
-  /** Caller metadata given at create. (local; empty on cloud) */
+  /** Caller metadata, from `labels` at create or `setLabels()`. */
   labels: Record<string, string>;
   /** Host PID of the VM process while it is running. (local) */
   pid?: number;
