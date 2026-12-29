@@ -194,6 +194,11 @@ fn init_logging(verbose: u8) {
 }
 
 fn main() {
+    smolvm::cli::broken_pipe::install();
+    smolvm::cli::broken_pipe::run(run_cli);
+}
+
+fn run_cli() {
     if let Err(error) = smolvm::engine_cli::register(&["_engine"]) {
         eprintln!("Engine startup failed: {error}");
         std::process::exit(2);
