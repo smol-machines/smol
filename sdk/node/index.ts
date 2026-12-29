@@ -13,7 +13,7 @@
  * }
  * ```
  *
- * Runs against the local embedded engine (default, no server) or the smolfleet
+ * Runs against the local embedded engine (default, no server) or smol
  * cloud — same API, backend selected via ConnectOptions / SMOL_CLOUD_TOKEN.
  */
 

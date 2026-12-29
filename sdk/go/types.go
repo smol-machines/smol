@@ -14,7 +14,7 @@ const (
 	TargetAuto Target = ""
 	// TargetLocal runs machines in-process on this host's hypervisor.
 	TargetLocal Target = "local"
-	// TargetCloud runs machines on Smol Cloud (smolfleet).
+	// TargetCloud runs machines on smol cloud.
 	TargetCloud Target = "cloud"
 )
 

@@ -64,7 +64,7 @@ enum Commands {
     /// Registry + cloud authentication (login, logout)
     Auth(commands::auth::AuthCmd),
 
-    /// Manage machines on the smolfleet cloud (deploy, ls, rm, scale, shell)
+    /// Manage machines on smol cloud (deploy, ls, rm, scale, shell)
     Cloud(commands::cloud::CloudCmd),
 
     /// Mount and manage Smol Cloud filesystems

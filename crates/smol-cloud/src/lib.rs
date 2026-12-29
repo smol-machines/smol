@@ -1,6 +1,6 @@
 //! The smol cloud control plane, in one place.
 //!
-//! The `smol` CLI and the Rust SDK both talk to smolfleet's `/v1` API. Each
+//! The `smol` CLI and the Rust SDK both talk to smol cloud's `/v1` API. Each
 //! used to carry its own copy of the machine, checkpoint and usage shapes, and
 //! its own answer to "where is the API and what is my key" — which is how two
 //! clients of one API drift apart.

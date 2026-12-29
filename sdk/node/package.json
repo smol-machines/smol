@@ -19,7 +19,7 @@
     "isolation",
     "vm",
     "smolvm",
-    "smolfleet"
+    "smol cloud"
   ],
   "main": "dist/index.js",
   "types": "dist/index.d.ts",

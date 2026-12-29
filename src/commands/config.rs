@@ -129,7 +129,7 @@ fn validate_cloud_endpoint(value: &str) -> anyhow::Result<()> {
     }
     anyhow::bail!(
         "cloud endpoint must start with https:// (got '{value}'). Example: \
-         https://api.smolfleet.example"
+         https://api.smolmachines.com"
     )
 }
 
