@@ -64,7 +64,7 @@ try {
 }
 ```
 
-Cloud-only gaps (`run`, `execStream`, `pullImage`, `listImages`) throw `NotSupportedError`;
+Cloud-only gaps (`run`, `pullImage`, `listImages`) throw `NotSupportedError`;
 the common surface (create/exec/files/state/stop/delete) is identical on both.
 
 ### Disposable workers: wait for `ready`, then connect (cloud)
