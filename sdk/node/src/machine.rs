@@ -816,48 +816,6 @@ impl NapiMachine {
         Ok(data.into())
     }
 
-    /// Execute a command and return streaming stdout/stderr/exit events.
-    #[napi]
-    pub async fn exec_streaming(
-        &self,
-        command: Vec<String>,
-        options: Option<ExecOptions>,
-    ) -> napi::Result<Vec<ExecStreamEvent>> {
-        let runtime = runtime().into_napi()?;
-        let name = self.name.clone();
-        let options = parse_exec_options(options);
-
-        let events = tokio::task::spawn_blocking(move || {
-            let mut events = Vec::new();
-            runtime
-                .exec_streaming_with_options(
-                    &name,
-                    command,
-                    options,
-                    &smolvm::embedded::ExecCancel::new(),
-                    |e| events.push(e),
-                )
-                .map(|()| events)
-        })
-        .await
-        .map_err(join_error)?
-        .into_napi()?;
-
-        let mut decoder = Utf8ExecStream::default();
-        let mut decoded = Vec::new();
-        for event in events {
-            decoder.push(event);
-            while let Some(event) = decoder.pop() {
-                decoded.push(event.into());
-            }
-        }
-        decoder.finish();
-        while let Some(event) = decoder.pop() {
-            decoded.push(event.into());
-        }
-        Ok(decoded)
-    }
-
     /// Copy guest-local staged mounts back to their host sources.
     #[napi]
     pub async fn sync(&self) -> napi::Result<()> {
