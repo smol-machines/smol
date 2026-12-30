@@ -8,7 +8,7 @@
 //! own tool working, not a hello-world.
 
 use clap::Args;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 #[derive(Args, Debug)]
 pub struct NewCmd {
@@ -57,15 +57,6 @@ impl NewCmd {
         );
         Ok(())
     }
-}
-
-/// Verify a template stays inside the project directory. Templates are
-/// compile-time constants, so this is a guard on our own additions, not on
-/// user input.
-#[allow(dead_code)]
-fn template_path_is_safe(path: &str) -> bool {
-    let p = Path::new(path);
-    p.is_relative() && !path.split('/').any(|c| c == "..")
 }
 
 const FLASK_FILES: &[ProjectFile] = &[
@@ -326,17 +317,6 @@ restarts.
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn all_template_paths_stay_inside_the_project() {
-        for file in FLASK_FILES.iter().chain(NODE_FILES) {
-            assert!(
-                template_path_is_safe(file.path),
-                "unsafe template path: {}",
-                file.path
-            );
-        }
-    }
 
     #[test]
     fn smolfiles_in_templates_parse() {

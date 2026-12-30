@@ -90,16 +90,12 @@ pub struct TokenResponse {
     pub access_token: String,
     pub refresh_token: Option<String>,
     pub expires_in: Option<u64>,
-    #[allow(dead_code)]
-    pub token_type: Option<String>,
 }
 
 /// Error response during token polling.
 #[derive(Debug, Deserialize)]
 struct TokenErrorResponse {
     error: String,
-    #[allow(dead_code)]
-    error_description: Option<String>,
 }
 
 /// Run the OAuth device authorization flow.
@@ -388,7 +384,6 @@ mod tests {
             access_token: "new_access".to_string(),
             refresh_token: Some("new_refresh".to_string()),
             expires_in: Some(3600),
-            token_type: None,
         };
         apply_refreshed_registry_tokens(&mut entry, &new);
         assert_eq!(entry.identity_token.as_deref(), Some("new_access"));
@@ -408,7 +403,6 @@ mod tests {
             access_token: "new_access".to_string(),
             refresh_token: None,
             expires_in: Some(3600),
-            token_type: None,
         };
         apply_refreshed_registry_tokens(&mut entry, &new);
         assert_eq!(
@@ -427,7 +421,6 @@ mod tests {
             access_token: "synced_jwt".to_string(),
             refresh_token: Some("synced_refresh".to_string()),
             expires_in: Some(7200),
-            token_type: None,
         };
         apply_refreshed_smolmachines_tokens(&mut settings, &new);
 

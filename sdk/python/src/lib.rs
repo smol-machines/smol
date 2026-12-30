@@ -412,10 +412,6 @@ impl ExecCanceller {
     fn cancel(&self) {
         self.cancel.cancel();
     }
-
-    fn is_cancelled(&self) -> bool {
-        self.cancel.is_cancelled()
-    }
 }
 
 /// Start `command` streaming on a worker thread, feeding `tx`.

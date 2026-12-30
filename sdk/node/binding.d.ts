@@ -478,8 +478,6 @@ export declare class NapiMachine {
   writeFile(path: string, data: Buffer, options?: FileWriteOptions | undefined | null): Promise<void>
   /** Read a file from the running VM. */
   readFile(path: string): Promise<Buffer>
-  /** Execute a command and return streaming stdout/stderr/exit events. */
-  execStreaming(command: Array<string>, options?: ExecOptions | undefined | null): Promise<Array<ExecStreamEvent>>
   /** Copy guest-local staged mounts back to their host sources. */
   sync(): Promise<void>
   /**
