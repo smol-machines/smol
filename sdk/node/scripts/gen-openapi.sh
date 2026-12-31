@@ -7,10 +7,15 @@
 # into openapi/smolfleet.json and codegen generated/smolfleet.ts from it, so
 # the SDK's cloud wire shapes can never silently drift from the server.
 #
+# This repo is public and the spec is not: SPEC_FILTER names a program that reads
+# the spec on stdin and writes the published part of it to stdout.
+#
 # Usage:
-#   npm run gen:openapi
-#   SMOLFLEET_BIN=/path/to/smolfleet npm run gen:openapi
+#   SPEC_FILTER=/path/to/filter npm run gen:openapi
+#   SPEC_FILTER=/path/to/filter SMOLFLEET_BIN=/path/to/smolfleet npm run gen:openapi
 set -euo pipefail
+
+: "${SPEC_FILTER:?set it to a program that keeps only the published API}"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SDK_DIR="$(dirname "$SCRIPT_DIR")"
@@ -41,7 +46,7 @@ BIN="$(find_bin)"
 echo "Using smolfleet: $BIN" >&2
 
 mkdir -p "$SDK_DIR/openapi" "$SDK_DIR/generated"
-"$BIN" openapi > "$SPEC"
+"$BIN" openapi | "$SPEC_FILTER" > "$SPEC"
 echo "Wrote spec: $SPEC ($(wc -c < "$SPEC" | tr -d ' ') bytes)" >&2
 
 "$SDK_DIR/node_modules/.bin/openapi-typescript" "$SPEC" -o "$OUT"
