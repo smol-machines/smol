@@ -99,6 +99,7 @@ enum Commands {
     /// current_exe is THIS binary — without this arm, CUDA machines silently
     /// fall back to per-VM in-process serving, which breaks fork clones (their
     /// warm GPU state lives in the shared daemon, not the golden's VMM).
+    #[cfg(legacy_cuda_daemon)]
     #[command(name = "_cuda-daemon", hide = true)]
     CudaDaemon {
         /// Unix socket path to listen on
@@ -107,6 +108,7 @@ enum Commands {
 
     /// Internal: serve one isolating fork-clone connection in this dedicated
     /// worker process (own CUDA context/UVA). Spawned by the daemon.
+    #[cfg(legacy_cuda_daemon)]
     #[command(name = "_cuda-clone-worker", hide = true)]
     CudaCloneWorker {
         /// Inherited connection file descriptor
@@ -284,16 +286,16 @@ fn run_cli() {
             smolvm::internal_boot::run_owned(config, token).map_err(anyhow::Error::from)
         }
         Commands::BootVm { config } => boot_vm(config).map_err(|e| anyhow::anyhow!("{}", e)),
-        #[cfg(unix)]
+        #[cfg(all(legacy_cuda_daemon, unix))]
         Commands::CudaDaemon { socket } => {
             smolvm::cuda_daemon::run(&socket).map_err(|e| anyhow::anyhow!("cuda daemon: {e}"))
         }
-        #[cfg(not(unix))]
+        #[cfg(all(legacy_cuda_daemon, not(unix)))]
         Commands::CudaDaemon { .. } => Err(anyhow::anyhow!("the shared CUDA daemon is unix-only")),
-        #[cfg(unix)]
+        #[cfg(all(legacy_cuda_daemon, unix))]
         Commands::CudaCloneWorker { fd } => smolvm::cuda_daemon::run_clone_worker(fd)
             .map_err(|e| anyhow::anyhow!("cuda clone worker: {e}")),
-        #[cfg(not(unix))]
+        #[cfg(all(legacy_cuda_daemon, not(unix)))]
         Commands::CudaCloneWorker { .. } => {
             Err(anyhow::anyhow!("the CUDA clone worker is unix-only"))
         }

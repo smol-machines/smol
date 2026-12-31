@@ -62,6 +62,16 @@ fn link_krun() {
 }
 
 fn main() {
+    // The engine is a path dependency. Older releases still spawn these
+    // hidden commands via current_exe() for CUDA clones.
+    println!("cargo:rustc-check-cfg=cfg(legacy_cuda_daemon)");
+    println!("cargo:rerun-if-changed=../src/lib.rs");
+    if include_str!("../src/lib.rs")
+        .lines()
+        .any(|line| line.trim() == "pub mod cuda_daemon;")
+    {
+        println!("cargo:rustc-cfg=legacy_cuda_daemon");
+    }
     // The private release workspace supplies this feature and its path dependency.
     println!("cargo:rustc-check-cfg=cfg(feature, values(\"linked-volumes\"))");
     // Build scripts run on the HOST, so `cfg!(target_os)` here describes the
