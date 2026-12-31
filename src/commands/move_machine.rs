@@ -62,6 +62,18 @@ impl MoveCmd {
             );
         }
 
+        // Ask before pausing for the same reason: a cloud that cannot continue
+        // this machine would only say so after the whole upload.
+        if can_ask_first(&record) {
+            let wanted = smolvm::portable_checkpoint::capture_requirements(name)?;
+            client
+                .check_checkpoint_format_cancellable(
+                    &cloud_requirements(wanted),
+                    &smol_cloud::blocking::StreamCancel::new(),
+                )
+                .map_err(|error| cannot_continue(name, &error))?;
+        }
+
         // The checkpoint the cloud resumes. Moving pauses the local machine
         // at that exact point, so nothing it does afterwards is lost and a
         // failed move can resume it right where it was. A copy captures it
@@ -135,6 +147,41 @@ impl MoveCmd {
         }
         Ok(())
     }
+}
+
+/// Whether the cloud can be asked before anything is interrupted. A machine
+/// that is already paused, as after a move that failed, has nothing left to
+/// interrupt. One with a bucket mounted can be paused but not described first:
+/// the engine describes only what it could capture and leave running.
+fn can_ask_first(record: &smolvm::config::VmRecord) -> bool {
+    record.state != smolvm::config::RecordState::Paused && record.remote_volumes.is_empty()
+}
+
+/// What the cloud needs to know to say whether it can continue a machine.
+fn cloud_requirements(
+    local: smolvm::portable_checkpoint::CheckpointRequirements,
+) -> smol_cloud::types::CheckpointRequirements {
+    smol_cloud::types::CheckpointRequirements {
+        architecture: local.architecture,
+        engine_version: local.engine_version,
+        format_version: local.format_version,
+        device_profile: local.device_profile,
+    }
+}
+
+/// Nothing has been touched yet, which is what someone needs to hear first.
+fn cannot_continue(name: &str, error: &smol_cloud::Error) -> anyhow::Error {
+    if error.to_string().contains("no compatible worker") {
+        return anyhow::anyhow!(
+            "Smol Cloud cannot continue machines saved by smol {} yet; try again later. \
+             '{name}' is still running here",
+            smolvm::VERSION
+        );
+    }
+    anyhow::anyhow!(
+        "could not check that Smol Cloud can continue '{name}': {error}. \
+         '{name}' is still running here"
+    )
 }
 
 /// Upload a checkpoint file and resume it as a running cloud machine.
@@ -220,9 +267,31 @@ fn had_network(artifact: &std::path::Path) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{cloud_image, limits_outbound, registry_image};
+    use super::{can_ask_first, cannot_continue, cloud_image, limits_outbound, registry_image};
     use smolvm::config::VmRecord;
     use smolvm_protocol::{EgressRule, RuleAction};
+
+    #[test]
+    fn a_refusal_before_the_move_says_the_machine_still_runs() {
+        use smol_cloud::{Error, ErrorKind};
+        let refused = Error::new(ErrorKind::Other, "no compatible worker: none is ready");
+        let said = cannot_continue("dev", &refused).to_string();
+        assert!(said.contains("cannot continue machines saved by"), "{said}");
+        assert!(said.ends_with("'dev' is still running here"), "{said}");
+        let offline = Error::new(ErrorKind::Connection, "request failed");
+        let said = cannot_continue("dev", &offline).to_string();
+        assert!(said.contains("request failed"), "{said}");
+        assert!(said.ends_with("'dev' is still running here"), "{said}");
+    }
+
+    #[test]
+    fn a_paused_machine_is_moved_without_asking_first() {
+        let mut record = VmRecord::new("dev".into(), 1, 512, vec![], vec![], false);
+        record.state = smolvm::config::RecordState::Running;
+        assert!(can_ask_first(&record));
+        record.state = smolvm::config::RecordState::Paused;
+        assert!(!can_ask_first(&record));
+    }
 
     #[test]
     fn only_registry_images_are_named_to_the_cloud() {
