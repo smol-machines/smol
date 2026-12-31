@@ -19,6 +19,71 @@ Global behavior:
   shows both. Force one side with `--local` / `--cloud`, or with a `local/<name>`
   / `cloud/<name>` prefix (a `mach-…` id is always cloud).
 
+## Reuse a cloud build in GitHub Actions
+
+From a clean Git checkout with an `origin`, run a trusted build once.
+
+```sh
+smol auth login
+smol build --image docker.io/library/golang:1.24-bookworm -- go test -count=1 ./...
+```
+
+On success Smol freezes the machine. Save the printed machine ID as the
+Actions variable `SMOL_BUILD_BASE` and keep the volume ID for cleanup. Each
+`--from` invocation gets a private writable copy, checks out the current
+commit, streams output, returns the command's exit status and deletes the copy.
+You can run the same command from a laptop.
+
+```sh
+smol build --from "$SMOL_BUILD_BASE" -- go test -count=1 ./...
+```
+
+Use a runner with this CLI installed. Store `SMOL_CLOUD_TOKEN` as a secret in
+a protected GitHub environment restricted to your trusted branch. Use a
+dedicated account with access to the base and no unrelated machines.
+
+```yaml
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: smol
+    environment: trusted-build
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - env:
+          SMOL_BUILD_BASE: ${{ vars.SMOL_BUILD_BASE }}
+          SMOL_CLOUD_TOKEN: ${{ secrets.SMOL_CLOUD_TOKEN }}
+        run: smol build --from "$SMOL_BUILD_BASE" -- go test -count=1 ./...
+```
+
+- **Trust.** The entire prepared VM is inherited, including background processes,
+  ignored outputs and any secrets written by the preparation command. Use trusted
+  images and code only. Never run fork code against this environment. The CLI
+  checks for a protected push or manual dispatch and a matching repository and
+  commit. Enforce access through GitHub environment rules.
+- **Inputs.** Each run uploads a shallow snapshot of committed files (100 MiB
+  compressed maximum). Local untracked files, Git config and runner environment
+  variables stay behind. Submodules and LFS hydration are unsupported. The
+  Linux amd64 image needs Git and a shell. Git cleans non-ignored untracked
+  files in the branch. Recreate the base when the toolchain or dependencies change.
+- **Lifetime.** Requires branchable machines and Mighty volumes. The base uses
+  two vCPUs, 4 GiB RAM and a 20 GB volume. The frozen base and storage can incur
+  charges. Build files in a child disappear on deletion. After an interrupted
+  runner check `smol cloud ls` and `smol volume ls` for leftover resources.
+
+When done, remove the prepared machine and then its volume.
+
+```sh
+smol cloud rm --name "$SMOL_BUILD_BASE"
+smol volume rm "$VOLUME_ID" --yes
+```
+
 ## Ephemeral one-shot — `smol run`
 
 | Command | Description |
@@ -126,7 +191,7 @@ permission to exec, connect, or expect the workload to respond.
 |---------|-------------|
 | `smol cloud deploy <ref>` | Create + start a machine on the cloud cluster. Scope egress with `--allow-host`/`--allow-cidr`. |
 | `smol cloud ls` | List cloud machines. |
-| `smol cloud rm <id>` | Delete a cloud machine. |
+| `smol cloud rm --name <id>` | Delete a cloud machine. |
 | `smol cloud scale …` | Scale a cloud deployment. |
 | `smol cloud shell --name <name>` | Interactive shell into a cloud machine. Alias: `sh`. |
 
