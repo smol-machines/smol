@@ -98,8 +98,9 @@ jobs:
   files in the branch. Recreate the base when the toolchain or dependencies change.
 - **Lifetime.** Requires branchable machines and Mighty volumes. The base uses
   two vCPUs, 4 GiB RAM and a 20 GB volume. The frozen base and storage can incur
-  charges. Build files in a child disappear on deletion. After an interrupted
-  runner check `smol cloud ls` and `smol volume ls` for leftover resources.
+  charges. Child files disappear on deletion. Ctrl-C and SIGTERM on Unix trigger
+  cleanup. After a forced kill or connection loss, check `smol cloud ls` and
+  `smol volume ls` for leftover resources.
 
 When done, remove the prepared machine and then its volume.
 

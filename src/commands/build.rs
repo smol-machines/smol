@@ -3,7 +3,7 @@ use anyhow::{bail, ensure, Context, Result};
 use clap::Args;
 use sha2::{Digest, Sha256};
 use smol_cloud::{
-    blocking::{Client, StreamEvent, MAX_FILE_BYTES},
+    blocking::{Client, StreamCancel, StreamEvent, MAX_FILE_BYTES},
     types::{Command, CreateMachine, Network, Resources, Source, VolumeMount},
 };
 use std::{
@@ -49,6 +49,7 @@ fn repo_key(origin: &str) -> Result<String> {
     let url = origin.trim_end_matches('/').trim_end_matches(".git");
     let identity = url
         .strip_prefix("git@github.com:")
+        .or_else(|| url.strip_prefix("ssh://git@github.com/"))
         .or_else(|| url.strip_prefix("https://github.com/"));
     ensure!(!url.is_empty(), "missing Git origin");
     let id = identity
@@ -66,7 +67,12 @@ struct Checkout {
 
 impl Checkout {
     fn capture(dir: &std::path::Path, edits: bool, base: Option<&str>) -> Result<Self> {
-        let repo = repo_key(&git(dir, &["remote", "get-url", "origin"])?)?;
+        // Use the checkout's configured identity. "remote get-url" expands
+        // machine-local insteadOf rules (SSH, local mirrors, credential helpers).
+        let repo = repo_key(&git(
+            dir,
+            &["config", "--local", "--get", "remote.origin.url"],
+        )?)?;
         let sha = git(dir, &["rev-parse", "--verify", "HEAD"])?;
         ensure!(
             sha.len() == 40 && sha.bytes().all(|b| b.is_ascii_hexdigit()),
@@ -192,13 +198,45 @@ shift 4
 exec "$@"
 "#;
 
+// Keep the blocking caller alive long enough to delete its remote resources.
+// Interrupting the event stream also wakes a completely silent build.
+fn watch_interrupts(cancel: StreamCancel) -> Result<tokio::runtime::Runtime> {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .build()?;
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{signal, SignalKind};
+        let _guard = runtime.enter();
+        let mut interrupt = signal(SignalKind::interrupt())?;
+        let mut terminate = signal(SignalKind::terminate())?;
+        runtime.spawn(async move {
+            tokio::select! {
+                _ = interrupt.recv() => (),
+                _ = terminate.recv() => (),
+            }
+            cancel.cancel();
+        });
+    }
+    #[cfg(not(unix))]
+    runtime.spawn(async move {
+        if tokio::signal::ctrl_c().await.is_ok() {
+            cancel.cancel();
+        }
+    });
+    Ok(runtime)
+}
+
 fn execute(
     api: &Client,
     id: &str,
     src: &Checkout,
     argv: Vec<String>,
     output: Option<&str>,
+    cancel: &StreamCancel,
 ) -> Result<i32> {
+    ensure!(!cancel.is_cancelled(), "build cancelled");
     if !src.pack.is_empty() {
         api.write_file(id, "/tmp/source.pack", &src.pack)?;
     }
@@ -221,26 +259,30 @@ fn execute(
         output.unwrap_or(".").into(),
     ];
     command.extend(argv);
-    for event in api.exec_stream(
+    ensure!(!cancel.is_cancelled(), "build cancelled");
+    for event in api.exec_stream_cancellable(
         id,
         &Command {
             command,
             timeout_seconds: Some(3600),
             ..Default::default()
         },
+        cancel,
     )? {
+        ensure!(!cancel.is_cancelled(), "build cancelled");
         match event {
             StreamEvent::Stdout(s) => std::io::stdout().write_all(s.as_bytes())?,
             StreamEvent::Stderr(s) => std::io::stderr().write_all(s.as_bytes())?,
             StreamEvent::Error(e) => bail!("{e}"),
             StreamEvent::Exit(rc) => {
                 if let (0, Some(path)) = (rc, output) {
-                    retrieve(api, id, path)?;
+                    retrieve(api, id, path, cancel)?;
                 }
                 return Ok(rc);
             }
         }
     }
+    ensure!(!cancel.is_cancelled(), "build cancelled");
     bail!("build stream closed without an exit code")
 }
 
@@ -280,7 +322,7 @@ fn destination(root: &std::path::Path, path: &str) -> Result<std::path::PathBuf>
     Ok(dst)
 }
 
-fn retrieve(api: &Client, id: &str, path: &str) -> Result<()> {
+fn retrieve(api: &Client, id: &str, path: &str, cancel: &StreamCancel) -> Result<()> {
     let info = api.exec(
         id,
         &Command {
@@ -308,6 +350,7 @@ sha256sum < "$1""#
     let mut fields = metadata.split_whitespace();
     let executable = fields.next() == Some("executable");
     let digest = fields.next().context("missing output digest")?;
+    ensure!(!cancel.is_cancelled(), "build cancelled");
     let bytes = api.read_file(id, &format!("/smol-build/{path}"))?;
     ensure!(
         hex::encode(Sha256::digest(&bytes)) == digest,
@@ -327,6 +370,7 @@ sha256sum < "$1""#
     }
     #[cfg(not(unix))]
     let _ = executable;
+    ensure!(!cancel.is_cancelled(), "build cancelled");
     if dst.exists() {
         file.persist(dst)?;
     } else {
@@ -348,11 +392,13 @@ fn prepare(
     src: &Checkout,
     argv: Vec<String>,
     output: Option<&str>,
+    cancel: &StreamCancel,
 ) -> Result<i32> {
     let disk = api.create_machine_volume(name, 20)?;
     eprintln!("Build volume {}", disk.id);
     let mut machine = None;
     let result = (|| -> Result<i32> {
+        ensure!(!cancel.is_cancelled(), "build cancelled");
         let m = api.create_machine(&CreateMachine {
             name: Some(name.into()),
             source: Some(Source {
@@ -386,12 +432,15 @@ fn prepare(
         })?;
         eprintln!("Preparing {}", m.id);
         machine = Some(m.id.clone());
+        ensure!(!cancel.is_cancelled(), "build cancelled");
         api.start_branchable_ready(&m.id)?;
-        let rc = execute(api, &m.id, src, argv, output)?;
+        let rc = execute(api, &m.id, src, argv, output, cancel)?;
+        ensure!(!cancel.is_cancelled(), "build cancelled");
         if rc == 0 {
             // Freeze only after success. Exercise the same branch path CI uses.
             let probe = api.branch(&m.id, &format!("{name}-check"), &[], false, true)?;
             remove(api, &probe.id)?;
+            ensure!(!cancel.is_cancelled(), "build cancelled");
             eprintln!(
                 "Prepared {}. Reuse with smol build --from {} -- <command>",
                 m.id, m.id
@@ -480,6 +529,8 @@ impl BuildCmd {
             src.pack.len(),
             src.patch.len()
         );
+        let cancel = StreamCancel::new();
+        let _signals = watch_interrupts(cancel.clone())?;
         let rc = if let Some(id) = self.from {
             let record = record.context("missing prepared machine")?;
             ensure!(
@@ -496,7 +547,7 @@ impl BuildCmd {
                     Duration::from_millis(250),
                 )
                 .map_err(anyhow::Error::from)
-                .and_then(|_| execute(&api, &child.id, &src, self.command, output));
+                .and_then(|_| execute(&api, &child.id, &src, self.command, output, &cancel));
             remove(&api, &child.id)?;
             result?
         } else {
@@ -507,6 +558,7 @@ impl BuildCmd {
                 &src,
                 self.command,
                 output,
+                &cancel,
             )?
         };
         if rc != 0 {
@@ -521,9 +573,50 @@ mod tests {
     use super::*;
     use std::fs;
 
+    #[cfg(unix)]
+    #[test]
+    fn interrupt_cancels_a_quiet_build() -> Result<()> {
+        // Run in a subprocess so the signal cannot affect the test runner.
+        const CHILD: &str = "SMOL_TEST_BUILD_SIGNAL";
+        if let Ok(sig) = std::env::var(CHILD) {
+            let cancel = StreamCancel::new();
+            let _signals = watch_interrupts(cancel.clone())?;
+            let signal = if sig == "TERM" {
+                libc::SIGTERM
+            } else {
+                libc::SIGINT
+            };
+            // SAFETY: send a handled signal only to this test process.
+            ensure!(unsafe { libc::raise(signal) } == 0, "raise failed");
+            for _ in 0..200 {
+                if cancel.is_cancelled() {
+                    return Ok(());
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            bail!("signal did not cancel build")
+        }
+        for sig in ["TERM", "INT"] {
+            let output = Process::new(std::env::current_exe()?)
+                .args([
+                    "--exact",
+                    "commands::build::tests::interrupt_cancels_a_quiet_build",
+                ])
+                .env(CHILD, sig)
+                .output()?;
+            ensure!(
+                output.status.success()
+                    && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+                "signal {sig} failed: {output:?}"
+            );
+        }
+        Ok(())
+    }
+
     #[test]
     fn github_checkout_matches_developer_origin() -> Result<()> {
         let expected = repo_key("git@github.com:team/project.git")?;
+        assert_eq!(expected, repo_key("ssh://git@github.com/team/project.git")?);
         assert_eq!(expected, repo_key("https://github.com/Team/Project")?);
         assert_ne!(expected, repo_key("https://github.com/other/project")?);
         Ok(())
@@ -565,6 +658,12 @@ mod tests {
         commit()?;
         fs::write(dir.join("secret"), "private")?;
         let first = Checkout::capture(dir, false, None)?;
+        run(&[
+            "config",
+            "url.https://mirror.invalid/.insteadOf",
+            "https://github.com/",
+        ])?;
+        assert_eq!(first.repo, Checkout::capture(dir, false, None)?.repo);
         let guest = tempfile::tempdir()?;
         let checkout = |src: &Checkout| -> Result<()> {
             fs::write(guest.path().join("input.pack"), &src.pack)?;
