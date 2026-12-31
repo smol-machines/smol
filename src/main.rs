@@ -64,6 +64,9 @@ enum Commands {
     /// Registry + cloud authentication (login, logout)
     Auth(commands::auth::AuthCmd),
 
+    /// Build Git sources on a dedicated cloud machine or isolated branch
+    Build(commands::build::BuildCmd),
+
     /// Manage machines on smol cloud (deploy, ls, rm, scale, shell)
     Cloud(commands::cloud::CloudCmd),
 
@@ -278,6 +281,7 @@ fn run_cli() {
         Commands::Registry(cmd) => cmd.run(),
         Commands::Auth(cmd) => cmd.run(),
         Commands::Cloud(cmd) => cmd.run(),
+        Commands::Build(cmd) => cmd.run(),
         Commands::Fs(cmd) => cmd.run(),
         Commands::Volume(cmd) => cmd.run(),
         Commands::Config(cmd) => cmd.run(),
