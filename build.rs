@@ -61,12 +61,28 @@ fn link_krun() {
     println!("cargo:rustc-link-arg=-Wl,-weak-lkrun");
 }
 
+/// The engine checkout Cargo.toml depends on. Release builds keep it in
+/// `__engine__` and rewrite that path, so never assume the parent directory.
+fn engine_dir() -> std::path::PathBuf {
+    let root = std::path::PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
+    let manifest = std::fs::read_to_string(root.join("Cargo.toml")).unwrap();
+    let path = manifest
+        .lines()
+        .filter_map(|line| line.strip_prefix("smolvm = "))
+        .find_map(|rest| rest.split("path = \"").nth(1)?.split('"').next())
+        .expect("Cargo.toml has no path dependency on smolvm");
+    root.join(path)
+}
+
 fn main() {
     // The engine is a path dependency. Older releases still spawn these
     // hidden commands via current_exe() for CUDA clones.
     println!("cargo:rustc-check-cfg=cfg(legacy_cuda_daemon)");
-    println!("cargo:rerun-if-changed=../src/lib.rs");
-    if include_str!("../src/lib.rs")
+    let engine = engine_dir().join("src/lib.rs");
+    println!("cargo:rerun-if-changed=Cargo.toml");
+    println!("cargo:rerun-if-changed={}", engine.display());
+    if std::fs::read_to_string(&engine)
+        .unwrap_or_else(|e| panic!("cannot read the engine at {}: {e}", engine.display()))
         .lines()
         .any(|line| line.trim() == "pub mod cuda_daemon;")
     {
