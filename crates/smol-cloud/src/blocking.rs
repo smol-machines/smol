@@ -1063,6 +1063,16 @@ impl Client {
         )
     }
 
+    /// Delete the credential stored under `name`, so new machines no longer get it.
+    pub fn delete_credential(&self, name: &str) -> Result<()> {
+        self.empty(
+            reqwest::Method::DELETE,
+            &format!("/v1/credentials/{}", encode_path(name)),
+            Body::None,
+            REQUEST_TIMEOUT,
+        )
+    }
+
     /// Bind machine `id` to exactly these stored credentials, by name. A
     /// running machine takes the change at once where its node can.
     pub fn set_machine_credentials(&self, id: &str, names: &[String]) -> Result<()> {

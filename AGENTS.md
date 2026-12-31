@@ -130,6 +130,7 @@ Full reference in [`docs/cli.md`](docs/cli.md); `smol <command> --help` for flag
 | `smol auth …` | Cloud authentication |
 | `smol fs …` | Create and mount Smol Cloud filesystems |
 | `smol cloud …` | Deploy, exec, scale, export on smol cloud |
+| `smol credential …` | Secrets stored on smol cloud that machines and agents use without seeing |
 | `smol rollout …` | Fused policy rollouts (LoRA versions on a CUDA node) |
 | `smol config …` | Local configuration |
 

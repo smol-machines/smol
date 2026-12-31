@@ -137,6 +137,23 @@ permission to exec, connect, or expect the workload to respond.
 > unrelated CDN (some private registries) may still need an extra `--allow-host`
 > for that CDN; the pull error names the host it could not reach.
 
+## Credentials (`smol credential …`)
+
+A stored credential is a secret that cloud machines and agents use without
+seeing it: they hold a placeholder, and the value goes only to the hosts named.
+`--tenant ID` selects an organization.
+
+```sh
+export ANTHROPIC_API_KEY=...
+smol credential set anthropic=ANTHROPIC_API_KEY@api.anthropic.com
+```
+
+| Command | Description |
+|---------|-------------|
+| `smol credential set <NAME=ENV_VAR@HOST[,HOST...]>` | Store a credential, or replace the one under its name. The value is read from `ENV_VAR` in the command's environment, never from the command line. |
+| `smol credential ls` | List stored credentials with their variable and hosts, never their values. |
+| `smol credential rm <name>` | Delete a stored credential, so new machines no longer get it. |
+
 ## Config — `smol config …`
 
 | Command | Description |

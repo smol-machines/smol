@@ -74,6 +74,9 @@ enum Commands {
     /// Manage persistent volumes for Smol Cloud machines
     Volume(commands::volume::VolumeCmd),
 
+    /// Store credentials that cloud machines and agents use without seeing them
+    Credential(commands::credential::CredentialCmd),
+
     /// Manage CLI configuration
     Config(commands::config::ConfigCmd),
 
@@ -280,6 +283,7 @@ fn run_cli() {
         Commands::Cloud(cmd) => cmd.run(),
         Commands::Fs(cmd) => cmd.run(),
         Commands::Volume(cmd) => cmd.run(),
+        Commands::Credential(cmd) => cmd.run(),
         Commands::Config(cmd) => cmd.run(),
         Commands::Rollout(cmd) => cmd.run(),
         Commands::BootVmOwned { config, token } => {
