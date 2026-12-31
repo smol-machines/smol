@@ -64,7 +64,7 @@ enum Commands {
     /// Registry + cloud authentication (login, logout)
     Auth(commands::auth::AuthCmd),
 
-    /// Build committed Git sources on a dedicated cloud machine or isolated branch
+    /// Build Git sources on a dedicated cloud machine or isolated branch
     Build(commands::build::BuildCmd),
 
     /// Manage machines on smol cloud (deploy, ls, rm, scale, shell)

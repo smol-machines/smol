@@ -21,7 +21,10 @@ pub struct BuildCmd {
     /// Run on a disposable branch of a trusted prepared machine (mach-...)
     #[arg(long)]
     from: Option<String>,
-    /// Command to execute at the root of the committed Git checkout
+    /// Fetch a generated file to the same repo-relative path after success
+    #[arg(long)]
+    output: Option<String>,
+    /// Command to run at the repository root (local --from includes tracked edits)
     #[arg(last = true, required = true)]
     command: Vec<String>,
 }
@@ -58,25 +61,57 @@ struct Checkout {
     repo: String,
     sha: String,
     pack: Vec<u8>,
+    patch: Vec<u8>,
 }
 
 impl Checkout {
-    fn capture(dir: &std::path::Path) -> Result<Self> {
+    fn capture(dir: &std::path::Path, edits: bool, base: Option<&str>) -> Result<Self> {
         let repo = repo_key(&git(dir, &["remote", "get-url", "origin"])?)?;
         let sha = git(dir, &["rev-parse", "--verify", "HEAD"])?;
         ensure!(
             sha.len() == 40 && sha.bytes().all(|b| b.is_ascii_hexdigit()),
             "requires a SHA-1 Git checkout"
         );
+        // Read the working tree relative to HEAD without changing the user's index.
+        let mut diff = tempfile::tempfile()?;
+        let status = Process::new("git")
+            .current_dir(dir)
+            .env_remove("SMOL_CLOUD_TOKEN")
+            .args([
+                "diff",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--no-color",
+                "--no-renames",
+                "--binary",
+                "--src-prefix=a/",
+                "--dst-prefix=b/",
+                "--no-relative",
+                &sha,
+                "--",
+            ])
+            .stdout(diff.try_clone()?)
+            .status()?;
+        ensure!(status.success(), "could not read tracked edits");
         ensure!(
-            Process::new("git")
-                .current_dir(dir)
-                .env_remove("SMOL_CLOUD_TOKEN")
-                .args(["diff", "--quiet", &sha, "--"])
-                .status()?
-                .success(),
-            "commit tracked changes before building"
+            diff.metadata()?.len() <= MAX_FILE_BYTES,
+            "tracked edits exceed upload limit"
         );
+        let mut patch = Vec::new();
+        diff.rewind()?;
+        diff.read_to_end(&mut patch)?;
+        ensure!(
+            edits || patch.is_empty(),
+            "prepare and CI builds require clean tracked files"
+        );
+        if base == Some(&sha) {
+            return Ok(Self {
+                repo,
+                sha,
+                patch,
+                pack: Vec::new(),
+            });
+        }
         // Explicit object list. Traversing from the commit would also send deleted
         // files and history. The guest gets a one-commit shallow checkout.
         let tree = git(dir, &["rev-parse", &format!("{sha}^{{tree}}")])?;
@@ -122,7 +157,12 @@ impl Checkout {
         file.rewind()?;
         let mut pack = Vec::new();
         file.read_to_end(&mut pack)?;
-        Ok(Self { repo, sha, pack })
+        Ok(Self {
+            repo,
+            sha,
+            pack,
+            patch,
+        })
     }
 }
 
@@ -130,23 +170,55 @@ const CHECKOUT: &str = r#"set -eu
 mkdir -p /smol-build
 cd /smol-build
 git init -q
-git index-pack --stdin < /tmp/source.pack >/dev/null
-rm /tmp/source.pack
+if [ "$2" = pack ]; then
+    git index-pack --stdin < /tmp/source.pack >/dev/null
+    rm /tmp/source.pack
+fi
 printf '%s\n' "$1" > .git/shallow
 git checkout -qf --detach "$1"
 git clean -qffd
-shift
+if [ "$3" = patch ]; then
+    git apply --whitespace=nowarn /tmp/source.patch
+    rm /tmp/source.patch
+fi
+if [ "$4" != "." ]; then
+    if git ls-files --error-unmatch -- ":(literal)$4" >/dev/null 2>&1; then
+        echo "refusing a tracked output" >&2
+        exit 1
+    fi
+    rm -f -- "$4"
+fi
+shift 4
 exec "$@"
 "#;
 
-fn execute(api: &Client, id: &str, src: &Checkout, argv: Vec<String>) -> Result<i32> {
-    api.write_file(id, "/tmp/source.pack", &src.pack)?;
+fn execute(
+    api: &Client,
+    id: &str,
+    src: &Checkout,
+    argv: Vec<String>,
+    output: Option<&str>,
+) -> Result<i32> {
+    if !src.pack.is_empty() {
+        api.write_file(id, "/tmp/source.pack", &src.pack)?;
+    }
+    if !src.patch.is_empty() {
+        api.write_file(id, "/tmp/source.patch", &src.patch)?;
+    }
     let mut command = vec![
         "sh".into(),
         "-c".into(),
         CHECKOUT.into(),
         "smol-build".into(),
         src.sha.clone(),
+        if src.pack.is_empty() { "reuse" } else { "pack" }.into(),
+        if src.patch.is_empty() {
+            "clean"
+        } else {
+            "patch"
+        }
+        .into(),
+        output.unwrap_or(".").into(),
     ];
     command.extend(argv);
     for event in api.exec_stream(
@@ -161,10 +233,107 @@ fn execute(api: &Client, id: &str, src: &Checkout, argv: Vec<String>) -> Result<
             StreamEvent::Stdout(s) => std::io::stdout().write_all(s.as_bytes())?,
             StreamEvent::Stderr(s) => std::io::stderr().write_all(s.as_bytes())?,
             StreamEvent::Error(e) => bail!("{e}"),
-            StreamEvent::Exit(rc) => return Ok(rc),
+            StreamEvent::Exit(rc) => {
+                if let (0, Some(path)) = (rc, output) {
+                    retrieve(api, id, path)?;
+                }
+                return Ok(rc);
+            }
         }
     }
     bail!("build stream closed without an exit code")
+}
+
+fn destination(root: &std::path::Path, path: &str) -> Result<std::path::PathBuf> {
+    ensure!(
+        path.split('/').all(|p| !p.is_empty()
+            && p != "."
+            && p != ".."
+            && !p.eq_ignore_ascii_case(".git")
+            && !p.ends_with(['.', ' '])
+            && !p.contains(['\\', ':'])
+            && !p.chars().any(char::is_control)),
+        "expected a file relative to the repository root"
+    );
+    let mut dst = root.to_owned();
+    for part in path.split('/') {
+        dst.push(part);
+        match dst.symlink_metadata() {
+            Ok(meta) => ensure!(!meta.is_symlink(), "output path crosses a symlink"),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => break,
+            Err(e) => return Err(e.into()),
+        }
+    }
+    let dst = root.join(path);
+    if dst.exists() {
+        ensure!(
+            dst.is_file()
+                && Process::new("git")
+                    .current_dir(root)
+                    .env_remove("SMOL_CLOUD_TOKEN")
+                    .args(["check-ignore", "-q", "--", path])
+                    .status()?
+                    .success(),
+            "only ignored build outputs can be replaced"
+        );
+    }
+    Ok(dst)
+}
+
+fn retrieve(api: &Client, id: &str, path: &str) -> Result<()> {
+    let info = api.exec(
+        id,
+        &Command {
+            command: vec![
+                "sh".into(),
+                "-ec".into(),
+                r#"test -f "$1" && test ! -L "$1" || exit 1
+test "$(wc -c < "$1")" -le "$2"
+if test -x "$1"; then echo executable; else echo data; fi
+sha256sum < "$1""#
+                    .into(),
+                "output".into(),
+                format!("/smol-build/{path}"),
+                MAX_FILE_BYTES.to_string(),
+            ],
+            ..Default::default()
+        },
+        Duration::from_secs(30),
+    )?;
+    ensure!(
+        info.exit_code == Some(0),
+        "missing, invalid or oversized build output {path}"
+    );
+    let metadata = String::from_utf8(info.stdout_bytes())?;
+    let mut fields = metadata.split_whitespace();
+    let executable = fields.next() == Some("executable");
+    let digest = fields.next().context("missing output digest")?;
+    let bytes = api.read_file(id, &format!("/smol-build/{path}"))?;
+    ensure!(
+        hex::encode(Sha256::digest(&bytes)) == digest,
+        "output checksum mismatch"
+    );
+    let root = std::env::current_dir()?;
+    let dst = destination(&root, path)?;
+    let parent = dst.parent().context("invalid output path")?;
+    std::fs::create_dir_all(parent)?;
+    let mut file = tempfile::NamedTempFile::new_in(parent)?;
+    file.write_all(&bytes)?;
+    #[cfg(unix)]
+    if executable {
+        use std::os::unix::fs::PermissionsExt;
+        file.as_file()
+            .set_permissions(std::fs::Permissions::from_mode(0o700))?;
+    }
+    #[cfg(not(unix))]
+    let _ = executable;
+    if dst.exists() {
+        file.persist(dst)?;
+    } else {
+        file.persist_noclobber(dst)?;
+    }
+    eprintln!("Downloaded {path} ({} bytes)", bytes.len());
+    Ok(())
 }
 
 fn remove(api: &Client, id: &str) -> Result<()> {
@@ -178,6 +347,7 @@ fn prepare(
     image: String,
     src: &Checkout,
     argv: Vec<String>,
+    output: Option<&str>,
 ) -> Result<i32> {
     let disk = api.create_machine_volume(name, 20)?;
     eprintln!("Build volume {}", disk.id);
@@ -206,14 +376,18 @@ fn prepare(
                 mount_path: "/".into(),
                 readonly: false,
             }],
-            labels: [("smol-build-repo".into(), src.repo.clone())].into(),
+            labels: [
+                ("smol-build-repo".into(), src.repo.clone()),
+                ("smol-build-sha".into(), src.sha.clone()),
+            ]
+            .into(),
             branchable: true,
             ..Default::default()
         })?;
         eprintln!("Preparing {}", m.id);
         machine = Some(m.id.clone());
         api.start_branchable_ready(&m.id)?;
-        let rc = execute(api, &m.id, src, argv)?;
+        let rc = execute(api, &m.id, src, argv, output)?;
         if rc == 0 {
             // Freeze only after success. Exercise the same branch path CI uses.
             let probe = api.branch(&m.id, &format!("{name}-check"), &[], false, true)?;
@@ -266,7 +440,32 @@ impl BuildCmd {
             SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos()
         );
         let api = client(self.from.is_some())?;
-        let src = Checkout::capture(&std::env::current_dir()?)?;
+        let root = std::env::current_dir()?;
+        let output = self.output.as_deref();
+        if let Some(path) = output {
+            ensure!(
+                git(&root, &["rev-parse", "--show-prefix"])?.is_empty(),
+                "run --output from the Git root"
+            );
+            destination(&root, path)?;
+        }
+        let record = if let Some(id) = &self.from {
+            ensure!(
+                id.strip_prefix("mach-")
+                    .is_some_and(|s| s.len() == 32 && s.bytes().all(|b| b.is_ascii_hexdigit())),
+                "expected a prepared machine ID"
+            );
+            Some(api.machine_record(id)?)
+        } else {
+            None
+        };
+        let src = Checkout::capture(
+            &root,
+            self.from.is_some() && std::env::var_os("GITHUB_ACTIONS").is_none(),
+            record
+                .as_ref()
+                .and_then(|r| r["labels"]["smol-build-sha"].as_str()),
+        )?;
         if std::env::var_os("GITHUB_ACTIONS").is_some() {
             let repo = std::env::var("GITHUB_REPOSITORY")?;
             ensure!(
@@ -276,17 +475,13 @@ impl BuildCmd {
             );
         }
         eprintln!(
-            "Building {} ({} bytes, committed files only)",
+            "Building {} ({} checkout bytes, {} tracked edit bytes)",
             src.sha,
-            src.pack.len()
+            src.pack.len(),
+            src.patch.len()
         );
         let rc = if let Some(id) = self.from {
-            ensure!(
-                id.strip_prefix("mach-")
-                    .is_some_and(|s| s.len() == 32 && s.bytes().all(|b| b.is_ascii_hexdigit())),
-                "expected a prepared machine ID"
-            );
-            let record = api.machine_record(&id)?;
+            let record = record.context("missing prepared machine")?;
             ensure!(
                 record["labels"]["smol-build-repo"] == src.repo
                     && record["branchState"] == "frozen",
@@ -301,7 +496,7 @@ impl BuildCmd {
                     Duration::from_millis(250),
                 )
                 .map_err(anyhow::Error::from)
-                .and_then(|_| execute(&api, &child.id, &src, self.command));
+                .and_then(|_| execute(&api, &child.id, &src, self.command, output));
             remove(&api, &child.id)?;
             result?
         } else {
@@ -311,6 +506,7 @@ impl BuildCmd {
                 self.image.context("missing image")?,
                 &src,
                 self.command,
+                output,
             )?
         };
         if rc != 0 {
@@ -368,17 +564,35 @@ mod tests {
         fs::write(dir.join("file"), "original")?;
         commit()?;
         fs::write(dir.join("secret"), "private")?;
-        let first = Checkout::capture(dir)?;
+        let first = Checkout::capture(dir, false, None)?;
         let guest = tempfile::tempdir()?;
         let checkout = |src: &Checkout| -> Result<()> {
             fs::write(guest.path().join("input.pack"), &src.pack)?;
+            fs::write(guest.path().join("input.patch"), &src.patch)?;
             let script = CHECKOUT
                 .replace("/smol-build", "./work")
+                .replace("/tmp/source.patch", "../input.patch")
                 .replace("/tmp/source.pack", "../input.pack");
             ensure!(
                 Process::new("sh")
                     .current_dir(guest.path())
-                    .args(["-c", &script, "build", &src.sha, "test", "a b", "=", "a b"])
+                    .args([
+                        "-c",
+                        &script,
+                        "build",
+                        &src.sha,
+                        if src.pack.is_empty() { "reuse" } else { "pack" },
+                        if src.patch.is_empty() {
+                            "clean"
+                        } else {
+                            "patch"
+                        },
+                        ".",
+                        "test",
+                        "a b",
+                        "=",
+                        "a b"
+                    ])
                     .status()?
                     .success(),
                 "checkout failed"
@@ -389,18 +603,42 @@ mod tests {
         let cwd = guest.path().join("work");
         assert!(!cwd.join("secret").exists());
         assert!(git(&cwd, &["cat-file", "-e", &prior]).is_err());
+        fs::write(dir.join("file"), b"binary\x00delta")?;
+        fs::write(dir.join("new"), "stage me")?;
+        run(&["add", "new"])?;
+        let edited = Checkout::capture(dir, true, Some(&first.sha))?;
+        assert!(edited.pack.is_empty());
+        checkout(&edited)?;
+        assert_eq!(fs::read(cwd.join("file"))?, b"binary\x00delta");
+        assert!(cwd.join("new").exists() && !cwd.join("secret").exists());
+        assert_eq!(run(&["diff", "--cached", "--name-only"])?, "new");
+        run(&["reset", "-q", "--", "new"])?;
+        fs::remove_file(dir.join("new"))?;
+        fs::write(dir.join("file"), "original")?;
         fs::write(cwd.join("out"), "warm")?;
         fs::write(cwd.join("junk"), "stale")?;
         fs::remove_file(dir.join("secret"))?;
         fs::rename(dir.join("file"), dir.join("renamed"))?;
-        assert!(Checkout::capture(dir).is_err());
+        assert!(Checkout::capture(dir, false, None).is_err());
         commit()?;
-        let second = Checkout::capture(dir)?;
+        let second = Checkout::capture(dir, false, None)?;
         checkout(&second)?;
         assert_eq!(git(&cwd, &["rev-parse", "HEAD"])?, second.sha);
         assert!(!cwd.join("file").exists() && !cwd.join("junk").exists());
         assert_eq!(fs::read_to_string(cwd.join("out"))?, "warm");
         assert_eq!(fs::read_to_string(cwd.join("renamed"))?, "original");
+        assert!(destination(&cwd, "out").is_ok());
+        assert!(destination(&cwd, "renamed").is_err());
+        std::os::unix::fs::symlink(dir, cwd.join("link"))?;
+        for path in [
+            "../outside",
+            "/tmp/out",
+            ".git/config",
+            "link/file",
+            "out/../file",
+        ] {
+            assert!(destination(&cwd, path).is_err());
+        }
         Ok(())
     }
 }

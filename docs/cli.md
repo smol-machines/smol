@@ -38,6 +38,30 @@ You can run the same command from a laptop.
 smol build --from "$SMOL_BUILD_BASE" -- go test -count=1 ./...
 ```
 
+### Edit locally and run a remote build
+
+From the repository root, pick a single generated file to bring back.
+
+```sh
+smol build --from "$SMOL_BUILD_BASE" --output bin/app -- go build -o bin/app ./cmd/app
+./bin/app
+```
+
+Local `--from` includes **all tracked edits**, staged and unstaged. Stage new
+files first. Check for secrets in the diff before running. When HEAD matches
+the prepared commit, only a binary Git patch is uploaded. A different commit
+sends a complete shallow checkout plus the patch. Preparation and GitHub
+Actions require clean tracked files.
+
+The CLI verifies the checksum and installs the file at the same relative path
+after a successful build. Use a Git-ignored destination for repeated builds.
+The image needs `sha256sum`. Leave off `--output` to stream logs and status
+without fetching files. Each file transfer is limited to 100 MiB. Builds
+default to Linux amd64. For another platform, use a compatible toolchain
+and target, for example `-- env GOOS=darwin GOARCH=arm64 go build -o bin/app ./cmd/app`.
+
+### GitHub Actions
+
 Use a runner with this CLI installed. Store `SMOL_CLOUD_TOKEN` as a secret in
 a protected GitHub environment restricted to your trusted branch. Use a
 dedicated account with access to the base and no unrelated machines.
@@ -67,7 +91,7 @@ jobs:
   images and code only. Never run fork code against this environment. The CLI
   checks for a protected push or manual dispatch and a matching repository and
   commit. Enforce access through GitHub environment rules.
-- **Inputs.** Each run uploads a shallow snapshot of committed files (100 MiB
+- **Inputs.** Full checkouts upload a shallow snapshot of committed files (100 MiB
   compressed maximum). Local untracked files, Git config and runner environment
   variables stay behind. Submodules and LFS hydration are unsupported. The
   Linux amd64 image needs Git and a shell. Git cleans non-ignored untracked
