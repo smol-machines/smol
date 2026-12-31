@@ -198,6 +198,36 @@ impl Client {
         )
     }
 
+    /// Put a session back to the state right after `turn`, losing later turns.
+    pub fn rewind_agent(&self, name: &str, turn: u64) -> Result<Agent> {
+        self.json(
+            reqwest::Method::POST,
+            &format!("{}/rewind", agent_path(name)),
+            Body::Json(serde_json::json!({ "turn": turn })),
+            START_TIMEOUT,
+        )
+    }
+
+    /// Checkpoint and stop a session's machine. The next turn resumes it.
+    pub fn pause_agent(&self, name: &str) -> Result<()> {
+        self.empty(
+            reqwest::Method::POST,
+            &format!("{}/pause", agent_path(name)),
+            Body::None,
+            START_TIMEOUT,
+        )
+    }
+
+    /// Start the machine of a paused or stopped session.
+    pub fn resume_agent(&self, name: &str) -> Result<()> {
+        self.empty(
+            reqwest::Method::POST,
+            &format!("{}/resume", agent_path(name)),
+            Body::None,
+            START_TIMEOUT,
+        )
+    }
+
     /// Take a session's machine out of management, as a plain machine.
     pub fn detach_agent(&self, name: &str) -> Result<Agent> {
         self.json(
