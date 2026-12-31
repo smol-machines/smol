@@ -311,7 +311,7 @@ fn files_under(paths: &[PathBuf]) -> Result<Vec<(PathBuf, u64)>> {
     Ok(files)
 }
 
-fn client(tenant: Option<&str>) -> Result<smol_cloud::blocking::Client> {
+pub(super) fn client(tenant: Option<&str>) -> Result<smol_cloud::blocking::Client> {
     let api = super::cloud::cloud_api()?;
     match tenant {
         Some(id) => Ok(api.with_tenant(id)?),

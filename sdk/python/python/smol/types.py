@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Callable, Literal, Optional
+from typing import Any, Callable, Literal, Optional
 
 __all__ = [
     "ResourceSpec",
@@ -602,3 +602,217 @@ class JobOutput:
     data: bytes
     text: str
     eof: bool
+
+
+@dataclass
+class AgentIdlePause:
+    """When an agent series' session machines pause by themselves."""
+
+    mode: str
+    """``platform`` (after ``seconds`` without activity) or ``off``."""
+    seconds: int
+
+
+@dataclass
+class AgentRollout:
+    """What happens to sessions on a version that is no longer current."""
+
+    mode: str
+    """``gradual`` (retired at an idle moment ``grace_days`` later) or ``manual``."""
+    grace_days: int
+
+
+@dataclass
+class AgentSeries:
+    """An agent named once in the account, living in one project."""
+
+    id: str
+    """What a series key's scope names, as in ``agent:run:<id>``."""
+    name: str
+    project: dict[str, str]
+    """The project its sessions' machines land in: ``id`` and ``name``."""
+    credentials: list[str]
+    recovery: str
+    """``auto`` or ``manual``."""
+    rollout: AgentRollout
+    idle_pause: AgentIdlePause
+    created_at: str
+    current_version: Optional[int] = None
+    """The version new sessions start from; ``None`` until one is built."""
+    image: Optional[str] = None
+    sessions_by_version: Optional[dict[str, int]] = None
+    """Live sessions per version; on a single series read only."""
+
+
+@dataclass
+class AgentVersionSpec:
+    """What a version builds: the agent and its environment. A field left
+    ``None`` takes the server's default."""
+
+    harness: Optional[str] = None
+    """``claude-code``, ``codex``, ``opencode`` or ``command``."""
+    model: Optional[str] = None
+    instructions: Optional[str] = None
+    setup: Optional[str] = None
+    """A shell script run once in ``/workspace`` at build time."""
+    program: Optional[list[str]] = None
+    """For the ``command`` harness; the prompt is appended."""
+    allow_hosts: Optional[list[str]] = None
+    build_hosts: Optional[list[str]] = None
+    """Hosts only the build may reach."""
+    open_network: Optional[bool] = None
+    cpus: Optional[int] = None
+    memory_mb: Optional[int] = None
+    arch: Optional[str] = None
+    desktop: Optional[bool] = None
+    checkpoints: Optional[bool] = None
+    build_timeout_seconds: Optional[int] = None
+
+
+@dataclass
+class AgentVersion:
+    """One immutable, numbered version of a series."""
+
+    version: int
+    status: str
+    """``building``, ``ready``, ``failed`` or ``pruned``."""
+    current: bool
+    spec: AgentVersionSpec
+    created_at: str
+    error: Optional[str] = None
+    """Why the build failed, with its output."""
+
+
+@dataclass
+class AgentVersionPage:
+    items: list[AgentVersion]
+    """Newest first."""
+    next_cursor: Optional[int] = None
+    """Pass as ``after`` for the next page; ``None`` on the last."""
+
+
+@dataclass
+class AgentNextAction:
+    """One call a session takes in its present state."""
+
+    action: str
+    """``turn``, ``cancel``, ``pause``, ``resume``, ``rewind``, ``branch``,
+    ``recover``, ``detach`` or ``delete``; a newer control plane may add to it."""
+    method: str
+    path: str
+    turn: Optional[int] = None
+    """For ``recover``: the turn it continues from."""
+
+
+@dataclass
+class AgentTurn:
+    """One prompt and its result."""
+
+    index: int
+    prompt: str
+    status: str
+    """``preparing``, ``running``, ``cancelling``, ``cancelled``, ``done``,
+    ``failed`` or ``interrupted``."""
+    started_at: str
+    is_error: bool
+    checkpointed: bool
+    """Whether the session can be rewound or branched to this turn."""
+    result: Optional[str] = None
+    """The agent's final answer, or why the turn failed."""
+    cost_usd: Optional[float] = None
+    finished_at: Optional[str] = None
+
+
+@dataclass
+class AgentMachine:
+    """The machine under a session."""
+
+    id: str
+    state: str
+    cpus: Optional[int] = None
+    memory_mb: Optional[int] = None
+    paused_by: Optional[str] = None
+    last_activity_at: Optional[str] = None
+
+
+@dataclass
+class AgentUsage(AgentMachine):
+    """A session's machine with its usage and cost so far this billing period."""
+
+    usage: Optional[MachineUsageReport] = None
+    """``None`` when the key may not read it."""
+    turn_cost_usd: float = 0.0
+    """What the session's turns cost at the model provider."""
+
+
+@dataclass
+class AgentSession:
+    """A session: one running copy of an agent, addressed by its name."""
+
+    name: str
+    status: str
+    """``starting``, ``ready``, ``turning``, ``cancelling``, ``rewinding``,
+    ``forking``, ``pausing``, ``resuming``, ``deleting``, ``interrupted``,
+    ``failed``, ``retired`` or ``detached``."""
+    harness: str
+    created_at: str
+    reason: Optional[str] = None
+    """A closed code for why it is in that status, e.g. ``machine_paused``."""
+    message: Optional[str] = None
+    """One sentence on the cause and the way forward."""
+    next: list[AgentNextAction] = field(default_factory=list)
+    """The calls the session takes now."""
+    recovery_pending: bool = False
+    """Whether automatic recovery of the session is queued or running."""
+    turns: list[AgentTurn] = field(default_factory=list)
+    """Its turns; ``list`` leaves them out."""
+    running_turn: Optional[int] = None
+    series: Optional[str] = None
+    series_id: Optional[str] = None
+    version: Optional[int] = None
+    model: Optional[str] = None
+    desktop: bool = False
+    error: Optional[str] = None
+    machine_id: Optional[str] = None
+    machine: Optional[AgentMachine] = None
+    recovered_as: Optional[str] = None
+    """On a session automatic recovery replaced: the name of the new one."""
+    detached_machine_id: Optional[str] = None
+    retires_after: Optional[str] = None
+
+
+@dataclass
+class AgentSessionPage:
+    items: list[AgentSession]
+    next_cursor: Optional[str] = None
+    """Pass as ``after`` for the next page; ``None`` on the last."""
+
+
+@dataclass
+class AgentStreamItem:
+    """One item of a turn's or a session's stream, by ``kind``."""
+
+    kind: str
+    """``event``: the agent did something in turn ``index``. ``done``: ``turn``
+    finished. ``session``: ``session`` changed (``events`` only)."""
+    index: Optional[int] = None
+    seq: Optional[int] = None
+    event: Optional[dict[str, Any]] = None
+    """What it did, by its ``type``: ``started``, ``text``, ``tool_use``,
+    ``tool_result``, ``finished``, ``stderr`` or ``other``."""
+    turn: Optional[AgentTurn] = None
+    session: Optional[AgentSession] = None
+    id: Optional[str] = None
+    """What ``events`` resumes ``after``."""
+
+
+@dataclass
+class AgentViewToken:
+    """A short-lived token that reads one session."""
+
+    id: str
+    token: str
+    agent: str
+    expires_at: str
+    control: bool = False
+    desktop: bool = False

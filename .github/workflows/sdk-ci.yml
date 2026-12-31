@@ -101,6 +101,7 @@ jobs:
           bun test/cloud-mock.ts
           bun test/cloud-deferred-ports.ts
           bun test/cloud-ready-no-ports.ts
+          bun test/cloud-agents.ts
       - name: Identify engine build inputs
         id: engine
         working-directory: ${{ github.workspace }}/monorepo
@@ -214,6 +215,8 @@ jobs:
         run: python tests/test_cloud_batch_ready_parallel.py
       - name: Cloud calls reuse keep-alive connections
         run: python tests/test_cloud_keepalive.py
+      - name: Managed agent client (mock /v1 server; pure Python)
+        run: python tests/test_cloud_agents.py
       - name: Async-transport tests (AsyncMachine vs mock /v1; pure Python)
         run: python tests/test_async_mock.py
       - name: verifiers runtime adapter (pure mapping; skips runtime checks without verifiers)

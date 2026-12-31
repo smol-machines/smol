@@ -38,6 +38,7 @@ from urllib.parse import quote
 
 from .errors import InvalidConfigError, NotSupportedError, SmolError, wrap_native_error
 from .types import (
+    AgentNextAction,
     ConnectOptions,
     MachineMetrics,
     JobInfo,
@@ -123,6 +124,10 @@ def _usage_report_from(r: dict[str, Any], machine_id: str) -> MachineUsageReport
         usage=dict(r.get("usage") or {}),
         cost=dict(r.get("cost") or {}),
     )
+
+
+def _next_actions_from(calls: list[dict[str, Any]]) -> list[AgentNextAction]:
+    return [AgentNextAction(c["action"], c["method"], c["path"], c.get("turn")) for c in calls]
 
 
 def _checkpoint_from(r: dict[str, Any]) -> PortableCheckpointInfo:
@@ -1450,19 +1455,7 @@ class CloudTransport:
             headers=headers,
             method="POST",
         )
-        try:
-            resp = urllib.request.urlopen(req, timeout=CLOUD_TIMEOUT_S)
-        except urllib.error.HTTPError as e:
-            raw = ""
-            try:
-                raw = e.read().decode(errors="replace")
-            except Exception:  # noqa: BLE001
-                pass
-            raise _cloud_error(e.code, raw, e.headers, "cloud POST exec/stream") from e
-        except urllib.error.URLError as e:
-            raise SmolError("CONNECTION", f"cloud exec/stream failed: {getattr(e, 'reason', e)}") from e
-        except TimeoutError as e:
-            raise SmolError("TIMEOUT", f"cloud exec/stream timed out after {CLOUD_TIMEOUT_S}s") from e
+        resp = _cloud_open(req, CLOUD_TIMEOUT_S, "cloud POST exec/stream")
 
         # The timeout above bounds the connect and the wait for headers. The body
         # lasts as long as the command, which may run — and stay quiet — far
@@ -2170,6 +2163,25 @@ def _response_socket(resp: Any) -> Optional[socket.socket]:
     return sock if isinstance(sock, socket.socket) else None
 
 
+def _cloud_open(req: urllib.request.Request, timeout: float, what: str) -> Any:
+    """The response to ``req`` with its body still to read, for a stream."""
+    try:
+        return urllib.request.urlopen(req, timeout=timeout)
+    except urllib.error.HTTPError as e:
+        raw = ""
+        try:
+            raw = e.read().decode(errors="replace")
+        except Exception:  # noqa: BLE001
+            pass
+        raise _cloud_error(e.code, raw, e.headers, what) from e
+    except urllib.error.URLError as e:
+        raise SmolError("CONNECTION", f"{what} failed: {getattr(e, 'reason', e)}") from e
+    except TimeoutError as e:
+        raise SmolError("TIMEOUT", f"{what} timed out after {timeout}s") from e
+    except (http.client.HTTPException, ConnectionError) as e:
+        raise SmolError("CONNECTION", f"{what} was cut off: {e}") from e
+
+
 def _read_lines(resp: Any) -> Iterator[bytes]:
     """Lines of a streaming response, with a dropped connection reported as a
     typed error rather than a bare socket exception."""
@@ -2178,7 +2190,7 @@ def _read_lines(resp: Any) -> Iterator[bytes]:
             line = resp.readline()
         except (OSError, ValueError) as e:
             # ValueError: read from a response closed under the reader.
-            raise SmolError("CONNECTION", f"cloud exec/stream connection lost: {e}") from e
+            raise SmolError("CONNECTION", f"cloud stream connection lost: {e}") from e
         if not line:
             return
         yield line
@@ -2246,8 +2258,11 @@ def _cloud_error(status: int, raw: str, headers: Any, what: str) -> SmolError:
         raw.strip(),
     )
     problem_code = problem.get("code") if isinstance(problem.get("code"), str) else None
+    reason = problem.get("reason") if isinstance(problem.get("reason"), str) else None
     if problem_code == "machine_interrupted":
         code = "MACHINE_INTERRUPTED"
+    elif reason == "version_retired":
+        code = "RETIRED"
     else:
         code = "NOT_FOUND" if status == 404 else "UNAUTHORIZED" if status == 401 else "SMOLVM_ERROR"
     # Surface the server's `x-request-id` correlation id — the error body is
@@ -2263,6 +2278,10 @@ def _cloud_error(status: int, raw: str, headers: Any, what: str) -> SmolError:
         problem_code=problem_code,
         retryable=retryable if isinstance(retryable, bool) else _retryable_status(status),
         retry_after_s=_retry_after_s(headers.get("retry-after") if headers else None),
+        detail=str(problem.get("message") or problem.get("detail") or raw),
+        reason=reason,
+        next=_next_actions_from(problem["next"]) if isinstance(problem.get("next"), list) else None,
+        recovery_pending=problem.get("recoveryPending") is True,
     )
 
 
@@ -2447,6 +2466,7 @@ def _cloud_fetch(
     accept: str = "json",
     timeout: float = CLOUD_TIMEOUT_S,
     idempotent: bool = False,
+    headers: Optional[dict[str, str]] = None,
     once: bool = False,
 ) -> Any:
     retries = 0 if once else _CLOUD_RETRIES.get((base_url, api_key), DEFAULT_CLOUD_RETRIES)
@@ -2456,6 +2476,7 @@ def _cloud_fetch(
             return _cloud_fetch_once(
                 base_url, api_key, method, path,
                 json_body=json_body, raw_body=raw_body, accept=accept, timeout=timeout, once=once,
+                headers=headers,
             )
         except SmolError as error:
             # A connection cut off (a control restarting, a dropped network) is
@@ -2484,9 +2505,10 @@ def _cloud_fetch_once(
     raw_body: Optional[bytes] = None,
     accept: str = "json",
     timeout: float = CLOUD_TIMEOUT_S,
+    headers: Optional[dict[str, str]] = None,
     once: bool = False,
 ) -> Any:
-    headers = {"authorization": f"Bearer {api_key}"}
+    headers = {**(headers or {}), "authorization": f"Bearer {api_key}"}
     data: Optional[bytes] = None
     if json_body is not None:
         headers["content-type"] = "application/json"

@@ -1,3 +1,4 @@
+pub mod agent;
 pub mod auth;
 pub mod auth_status;
 pub mod checkpoint;
@@ -6,6 +7,7 @@ pub mod common;
 pub mod config;
 pub mod cp;
 pub mod create;
+pub mod credential;
 pub mod data_dir;
 pub mod deploy;
 pub mod destroy;

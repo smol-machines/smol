@@ -67,12 +67,20 @@ enum Commands {
     /// Manage machines on smol cloud (deploy, ls, rm, scale, shell)
     Cloud(commands::cloud::CloudCmd),
 
+    /// Publish and run managed agents on Smol Cloud
+    // Out of the command list while managed agents are tested.
+    #[command(hide = true)]
+    Agent(commands::agent::AgentCmd),
+
     /// Mount and manage Smol Cloud filesystems
     #[command(visible_alias = "filesystem")]
     Fs(commands::fs::FsCmd),
 
     /// Manage persistent volumes for Smol Cloud machines
     Volume(commands::volume::VolumeCmd),
+
+    /// Store credentials that cloud machines and agents use without seeing them
+    Credential(commands::credential::CredentialCmd),
 
     /// Manage CLI configuration
     Config(commands::config::ConfigCmd),
@@ -278,8 +286,10 @@ fn run_cli() {
         Commands::Registry(cmd) => cmd.run(),
         Commands::Auth(cmd) => cmd.run(),
         Commands::Cloud(cmd) => cmd.run(),
+        Commands::Agent(cmd) => cmd.run(),
         Commands::Fs(cmd) => cmd.run(),
         Commands::Volume(cmd) => cmd.run(),
+        Commands::Credential(cmd) => cmd.run(),
         Commands::Config(cmd) => cmd.run(),
         Commands::Rollout(cmd) => cmd.run(),
         Commands::BootVmOwned { config, token } => {
