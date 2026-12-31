@@ -97,6 +97,18 @@ jobs:
         shell: bash
         working-directory: engine/smol/sdk/node
         run: |
+          # GitHub's Windows runners are virtual machines themselves, and now and
+          # then a machine started in one never answers. Only that is tried
+          # again: a run that fails is a failure.
+          starts_a_machine() {
+            for try in 1 2 3; do
+              timeout -k 5 120 "$@" && return 0 || code=$?
+              [ "$code" = 124 ] || [ "$code" = 137 ] || return "$code"
+              echo "::warning::try $try: no answer in 120 s from: $*"
+              taskkill //F //IM smol-vmm.exe > /dev/null 2>&1 || true
+            done
+            return 1
+          }
           npm run build:ts
           cp binding.js binding.d.ts dist/
           mkdir artifacts
@@ -109,9 +121,9 @@ jobs:
           npm init -y
           npm install ../*.tgz --offline
           cp ../../../scripts/test/windows-local.* .
-          node windows-local.cjs --allow-no-whp
+          starts_a_machine node windows-local.cjs --allow-no-whp
           python -m pip install ../../python/dist/*.whl
-          python windows-local.py --allow-no-whp
+          starts_a_machine python windows-local.py --allow-no-whp
       - uses: actions/upload-artifact@v4
         if: github.event_name != 'pull_request'
         with:
