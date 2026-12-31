@@ -103,6 +103,26 @@ SMOL_MCP_AUTH_TOKEN=$(openssl rand -hex 32) \
 | `SMOL_CLOUD_TOKEN` | Cloud API key; selects the cloud target when `SMOL_TARGET` is unset. |
 | `SMOL_MCP_AUTH_TOKEN` | Token every HTTP request must carry; required by `smolmachines-mcp-http`. |
 | `SMOL_MCP_CREDENTIALS` | Credentials the agent may attach, as a JSON array of `{"name", "envVar", "hosts"}`. |
+| `SMOL_MCP_FOLDERS` | Host folders the agent may copy in and export to, separated by `:` (`;` on Windows). |
+| `SMOL_MCP_TOOLS` | The only tools to offer, separated by commas, e.g. `smol_create,smol_exec`. All by default. |
+
+## What the agent can reach on your computer
+
+An agent reads files and web pages that other people wrote, and those can try to
+steer it. So the person running the server sets the limits, not the agent:
+
+- **Folders.** `smol_create` copies in, and `smol_export` writes to, only the
+  project the server was started in and the ones your client has open. Name
+  others in `SMOL_MCP_FOLDERS`. A server started in `/` or your home folder, as
+  desktop apps do, allows no folder until you name one. Folders of keys inside a
+  project (`.ssh`, `.aws`, `.gnupg`, `.kube`, `.azure`) are never copied; files
+  such as `.env` are, so list those in `exclude` if a machine should not have them.
+- **What a machine says.** File contents and command output are marked as
+  untrusted data. That lowers the chance that a model follows an instruction
+  hidden in them; it does not remove it. Use a client that asks you before it
+  calls a tool that changes something, or offer fewer tools with `SMOL_MCP_TOOLS`.
+- **Network.** It is on by default. Pass `allowHosts` when a machine holds code
+  or data that must not leave it.
 
 ## Credentials
 
@@ -130,4 +150,5 @@ cd sdk/mcp
 npm install
 npm run test:e2e     # builds, then drives the server over stdio against the local engine
 npm run test:http    # the same for the HTTP bin
+npm run test:folders # which host folders the tools may use; needs no engine
 ```

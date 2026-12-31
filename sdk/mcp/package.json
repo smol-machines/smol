@@ -44,6 +44,7 @@
     "test:e2e": "npm run build && tsx test/e2e.ts",
     "test:http": "npm run build && tsx test/http.ts",
     "test:extract": "tsx test/extract.ts",
+    "test:folders": "npm run build && tsx test/folders.ts",
     "test:tools": "npm run build && tsx test/tools.ts",
     "test:credentials": "npm run build && tsx test/credentials.ts"
   },

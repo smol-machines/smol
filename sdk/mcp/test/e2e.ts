@@ -41,7 +41,7 @@ async function main(): Promise<void> {
       new StdioClientTransport({
         command: process.execPath,
         args: [path.resolve("dist/index.js")],
-        env: { ...process.env, SMOL_TARGET: "local" } as Record<string, string>,
+        env: { ...process.env, SMOL_TARGET: "local", SMOL_MCP_FOLDERS: tmpdir() } as Record<string, string>,
         stderr: "inherit",
       }),
     );
@@ -59,6 +59,11 @@ async function main(): Promise<void> {
       /* plain text */
     }
     return { result, body, json };
+  };
+  /** A file as the agent sees it, without the marks that say it is untrusted. */
+  const read = async (machine: string, file: string) => {
+    const { body } = await call("smol_read_file", { machine, path: file });
+    return /^\[untrusted (\w+): [^\n]*\]\n([\s\S]*)\n\[end untrusted \1\]$/.exec(body)?.[2].trim() ?? body;
   };
 
   const tools = (await client.listTools()).tools.map((t) => t.name).sort();
@@ -113,8 +118,8 @@ async function main(): Promise<void> {
     check("child inherits source state", childSha === srcSha, `${childSha} vs ${srcSha}`);
 
     await call("smol_exec", { machine: child, command: "echo changed-in-branch > hello.txt && rm data.bin" });
-    const childHello = (await call("smol_read_file", { machine: child, path: "/workspace/hello.txt" })).body.trim();
-    const srcHello = (await call("smol_read_file", { machine: src, path: "/workspace/hello.txt" })).body.trim();
+    const childHello = await read(child, "/workspace/hello.txt");
+    const srcHello = await read(src, "/workspace/hello.txt");
     check("branch change visible in child", childHello === "changed-in-branch", childHello);
     check("source untouched by child", srcHello === "from the host", srcHello);
     check("source still has data.bin", (await call("smol_exec", { machine: src, command: "test -f data.bin" })).json?.exitCode === 0);
@@ -122,7 +127,7 @@ async function main(): Promise<void> {
     const grand = await call("smol_branch", { source: child, name: `${src}-gc` });
     check("child is itself branchable (depth 2)", !grand.result.isError, grand.body.slice(0, 200));
     created.push(`${src}-gc`);
-    const grandHello = (await call("smol_read_file", { machine: `${src}-gc`, path: "/workspace/hello.txt" })).body.trim();
+    const grandHello = await read(`${src}-gc`, "/workspace/hello.txt");
     check("grandchild has the child's state", grandHello === "changed-in-branch", grandHello);
 
     const write = await call("smol_write_file", { machine: child, path: "/workspace/out/result.txt", content: "kept\n" });
@@ -169,7 +174,7 @@ async function main(): Promise<void> {
     check("restore succeeds", !rs.result.isError && rs.json?.machine === `${src}-r`, rs.body.slice(0, 300));
     created.push(`${src}-r`);
     console.log(`  (restore in ${Date.now() - t3}ms)`);
-    const restoredHello = (await call("smol_read_file", { machine: `${src}-r`, path: "/workspace/hello.txt" })).body.trim();
+    const restoredHello = await read(`${src}-r`, "/workspace/hello.txt");
     check("restored machine is the saved state (rewind)", restoredHello === "from the host", restoredHello);
     const restoredBranch = await call("smol_branch", { source: `${src}-r` });
     check("restored machine is branchable", !restoredBranch.result.isError, restoredBranch.body.slice(0, 200));

@@ -34,11 +34,25 @@ const expected = {
   smol_write_file: hints(false, true, true),
 };
 
-const client = new Client({ name: "tools", version: "0" });
-await client.connect(
-  new StdioClientTransport({ command: process.execPath, args: [path.resolve("dist/index.js")], stderr: "inherit" }),
-);
-const { tools } = await client.listTools();
-await client.close();
+async function offered(env: Record<string, string> = {}) {
+  const client = new Client({ name: "tools", version: "0" });
+  await client.connect(
+    new StdioClientTransport({
+      command: process.execPath,
+      args: [path.resolve("dist/index.js")],
+      env: { ...process.env, ...env } as Record<string, string>,
+      stderr: "inherit",
+    }),
+  );
+  const { tools } = await client.listTools();
+  await client.close();
+  return tools;
+}
+
+const tools = await offered();
 assert.deepEqual(Object.fromEntries(tools.map((t) => [t.name, t.annotations])), expected);
 console.log(`${tools.length} tools state the expected hints`);
+
+const some = await offered({ SMOL_MCP_TOOLS: "smol_create, smol_exec" });
+assert.deepEqual(some.map((t) => t.name).sort(), ["smol_create", "smol_exec"]);
+console.log("only the tools named in SMOL_MCP_TOOLS are offered");

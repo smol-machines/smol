@@ -21,6 +21,14 @@
           "name": "SMOL_CLOUD_TOKEN",
           "description": "smol cloud API key. When set, machines run on smol cloud instead of locally.",
           "isSecret": true
+        },
+        {
+          "name": "SMOL_MCP_FOLDERS",
+          "description": "Host folders the agent may copy in and export to, separated by : (; on Windows). By default the project the server runs in."
+        },
+        {
+          "name": "SMOL_MCP_TOOLS",
+          "description": "The only tools to offer, separated by commas. All by default."
         }
       ]
     }
