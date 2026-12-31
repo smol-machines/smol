@@ -42,4 +42,5 @@ jobs:
       - run: npm run build
       - run: npm pack --dry-run
       - run: npm run test:extract
+      - run: npm run test:folders
       - run: npm run test:tools

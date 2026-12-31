@@ -74,7 +74,7 @@ function session(): StreamableHTTPServerTransport {
     enableJsonResponse: true,
     onsessioninitialized: (id) => {
       sessions.set(id, transport);
-      const proc = spawn(process.execPath, [SERVER], { stdio: ["pipe", "pipe", "inherit"] });
+      const proc = spawn(process.execPath, [SERVER, "--remote"], { stdio: ["pipe", "pipe", "inherit"] });
       child = proc;
       const buffer = new ReadBuffer();
       proc.stdout!.on("data", (chunk: Buffer) => {
