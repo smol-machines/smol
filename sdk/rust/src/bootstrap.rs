@@ -140,7 +140,7 @@ pub fn ensure_engine() -> Result<PathBuf> {
     let extension = if cfg!(windows) { "zip" } else { "tar.gz" };
     let archive = format!("{dir_name}.{extension}");
     let bytes = fetch(&format!("{RELEASES}/v{version}/{archive}"))?;
-    verify(&version, &archive, &bytes)?;
+    verify(RELEASES, &version, &archive, &bytes)?;
     #[cfg(windows)]
     extract_zip(&bytes, &root, &dir_name)?;
     #[cfg(not(windows))]
@@ -179,9 +179,9 @@ fn fetch(url: &str) -> Result<Vec<u8>> {
 /// A cached engine is executed, so what was downloaded has to be what was
 /// released — an unverified fetch would be a straightforward way to run
 /// someone else's binary.
-fn verify(version: &str, archive: &str, bytes: &[u8]) -> Result<()> {
+fn verify(releases: &str, version: &str, archive: &str, bytes: &[u8]) -> Result<()> {
     use sha2::{Digest, Sha256};
-    let listing = fetch(&format!("{RELEASES}/v{version}/checksums.sha256"))
+    let listing = fetch(&format!("{releases}/v{version}/checksums.sha256"))
         .map_err(|e| Error::new(e.kind(), format!("read the release checksums: {e}")))?;
     let listing = String::from_utf8_lossy(&listing);
     let expected = listing
@@ -333,18 +333,45 @@ mod tests {
         }
     }
 
+    /// Serves `listing` as one release's checksums and returns the releases URL.
+    fn serve_checksums(listing: String) -> String {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let releases = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0u8; 2048];
+            let read = stream.read(&mut request).unwrap();
+            let found = request[..read].starts_with(b"GET /v1.2.3/checksums.sha256 ");
+            let status = if found { "200 OK" } else { "404 Not Found" };
+            let length = listing.len();
+            write!(
+                stream,
+                "HTTP/1.1 {status}\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n{listing}"
+            )
+            .unwrap();
+        });
+        releases
+    }
+
     #[test]
     fn a_checksum_mismatch_is_refused() {
-        // Verify against a listing that cannot match, without touching the
-        // network: an empty body has a known digest.
-        let listing =
-            "0000000000000000000000000000000000000000000000000000000000000000  x.tar.gz\n";
-        let expected = listing
-            .lines()
-            .filter_map(|line| line.split_once("  "))
-            .find(|(_, name)| name.trim() == "x.tar.gz")
-            .map(|(digest, _)| digest.to_string());
-        assert_eq!(expected.as_deref(), Some("0".repeat(64).as_str()));
+        // The SHA-256 of `engine`.
+        let digest = "ed9f6f25068608efd412958da4dfc19328ca3511251fa6d5f9c42baf230e32f8";
+        let listing = format!("{digest}  x.tar.gz\n");
+        let check = |bytes: &[u8], listing: &str| {
+            verify(
+                &serve_checksums(listing.to_string()),
+                "1.2.3",
+                "x.tar.gz",
+                bytes,
+            )
+        };
+        check(b"engine", &listing).expect("the published engine is accepted");
+        let damaged = check(b"engin3", &listing).unwrap_err();
+        assert!(damaged.message().contains(digest), "{damaged:?}");
+        let unlisted = check(b"engine", &format!("{digest}  y.tar.gz\n")).unwrap_err();
+        assert!(unlisted.message().contains("not listed"), "{unlisted:?}");
     }
 
     #[test]
