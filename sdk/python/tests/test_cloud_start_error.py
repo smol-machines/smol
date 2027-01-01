@@ -1,6 +1,7 @@
-"""Regression: when a cloud machine fails to start and then enters `error`, the
-SDK must surface WHY start failed (the machine record carries no error detail) —
-not just an opaque "entered error state" — and still delete the orphan."""
+"""Regression: when a cloud machine enters `error` instead of becoming ready, the
+SDK must delete the orphan, which is billed while it exists. When start itself
+failed it must also surface WHY (the machine record carries no error detail),
+not just an opaque "entered error state"."""
 
 import json
 import sys
@@ -16,6 +17,11 @@ from smol.errors import SmolError  # noqa: E402
 MID = "mach-starterr"
 REASON = "pull image: crane manifest failed: manifest unknown"
 seen = {"deleted": False}
+START_ANSWERS = {
+    "start fails": (500, {"error": REASON}),
+    "start is accepted": (200, {"id": MID, "state": "starting"}),
+}
+start_answer = START_ANSWERS["start fails"]
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -36,8 +42,8 @@ class Handler(BaseHTTPRequestHandler):
             self.rfile.read(n)
             return self._send(201, json.dumps({"id": MID, "name": "boom", "state": "stopped"}).encode())
         if self.path == f"/v1/machines/{MID}/start?waitReady=true":
-            # Start fails with the real reason in the body.
-            return self._send(500, json.dumps({"error": REASON}).encode())
+            code, body = start_answer
+            return self._send(code, json.dumps(body).encode())
         return self._send(404)
 
     def do_GET(self):
@@ -54,6 +60,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main() -> int:
+    global start_answer
     srv = HTTPServer(("127.0.0.1", 0), Handler)
     port = srv.server_address[1]
     threading.Thread(target=srv.serve_forever, daemon=True).start()
@@ -70,20 +77,24 @@ def main() -> int:
             failed += 1
             print(f"  FAIL {name} {detail}")
 
-    threw = False
-    message = ""
-    try:
-        Machine.create(
-            MachineConfig(image="alpine"),
-            ConnectOptions(target="cloud", base_url=base, api_key="smk_t"),
-        )
-    except SmolError as e:
-        threw = True
-        message = str(e)
+    for case, answer in START_ANSWERS.items():
+        start_answer = answer
+        seen["deleted"] = False
+        threw = False
+        message = ""
+        try:
+            Machine.create(
+                MachineConfig(image="alpine"),
+                ConnectOptions(target="cloud", base_url=base, api_key="smk_t"),
+            )
+        except SmolError as e:
+            threw = True
+            message = str(e)
 
-    check("create() raised when the machine entered error state", threw)
-    check("error message surfaces the start-failure reason", REASON in message, message)
-    check("orphan machine was deleted (no leak)", seen["deleted"])
+        check(f"{case}: create() raised when the machine entered error state", threw)
+        if answer[0] == 500:
+            check(f"{case}: error message surfaces the reason", REASON in message, message)
+        check(f"{case}: orphan machine was deleted (no leak)", seen["deleted"])
 
     srv.shutdown()
     print(f"\n{passed} passed, {failed} failed")

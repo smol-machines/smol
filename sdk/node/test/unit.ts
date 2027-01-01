@@ -149,32 +149,20 @@ check('user forwards to the native config', () => {
 });
 
 // --- toNativeConfig: GPU resources map to the native (snake→camel) field ---
-check('forwards gpu + gpuVramMib to native resources', () => {
-  const cfg = toNativeConfig('m', { resources: { gpu: true, gpuVramMib: 512 } });
-  assert.strictEqual(cfg.resources?.gpu, true);
-  assert.strictEqual(cfg.resources?.gpuVramMib, 512);
-});
-check('omits gpu fields when unset (engine defaults apply)', () => {
-  const cfg = toNativeConfig('m', { resources: { cpus: 2 } });
-  assert.strictEqual(cfg.resources?.gpu, undefined);
-  assert.strictEqual(cfg.resources?.gpuVramMib, undefined);
-});
-check('forwards cuda to native resources', () => {
-  const cfg = toNativeConfig('m', { resources: { cuda: true } });
-  assert.strictEqual(cfg.resources?.cuda, true);
-});
-check('omits cuda when unset (engine default applies)', () => {
-  const cfg = toNativeConfig('m', { resources: { cpus: 2 } });
-  assert.strictEqual(cfg.resources?.cuda, undefined);
-});
-check('forwards the base image to the native machine', () => {
-  const cfg = toNativeConfig('m', { image: 'python:3.12-slim' });
-  assert.strictEqual(cfg.image, 'python:3.12-slim');
-});
-check('omits the base image when unset', () => {
-  const cfg = toNativeConfig('m', {});
-  assert.strictEqual(cfg.image, undefined);
-});
+// An unset field stays undefined, so the engine's own default applies.
+for (const [name, config, want] of [
+  ['forwards gpu + gpuVramMib to native resources', { resources: { gpu: true, gpuVramMib: 512 } }, { gpu: true, gpuVramMib: 512 }],
+  ['forwards cuda to native resources', { resources: { cuda: true } }, { cuda: true }],
+  ['omits gpu and cuda fields when unset', { resources: { cpus: 2 } }, {}],
+  ['forwards the base image to the native machine', { image: 'python:3.12-slim' }, { image: 'python:3.12-slim' }],
+  ['omits the base image when unset', {}, {}],
+] as const) {
+  check(name, () => {
+    const { resources, image } = toNativeConfig('m', config);
+    const got = { gpu: resources?.gpu, gpuVramMib: resources?.gpuVramMib, cuda: resources?.cuda, image };
+    assert.deepStrictEqual(got, { gpu: undefined, gpuVramMib: undefined, cuda: undefined, image: undefined, ...want });
+  });
+}
 check('forwards forkable lifecycle to the native machine', () => {
   assert.strictEqual(toNativeConfig('m', { forkable: true }).forkable, true);
   assert.strictEqual(toNativeConfig('m', {}).forkable, undefined);

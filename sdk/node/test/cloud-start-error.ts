@@ -1,7 +1,8 @@
 /**
- * Regression: when a cloud machine fails to start and then enters `error`, the
- * SDK must surface WHY start failed (the machine record carries no error detail)
- * — not just an opaque "entered error state" — and still delete the orphan.
+ * Regression: when a cloud machine enters `error` instead of becoming ready, the
+ * SDK must delete the orphan, which is billed while it exists. When start itself
+ * failed it must also surface WHY (the machine record carries no error detail),
+ * not just an opaque "entered error state".
  *
  *   npx tsx test/cloud-start-error.ts
  */
@@ -19,7 +20,12 @@ const check = (label: string, ok: boolean, detail = '') => {
 
 const REASON = 'pull image: crane manifest failed: manifest unknown';
 const seen = { deleted: false };
-// Mock: create OK, start FAILS with the real reason, machine reports `error`.
+const startAnswers: [name: string, status: number, body: unknown][] = [
+  ['start fails', 500, { error: REASON }],
+  ['start is accepted', 200, { state: 'starting' }],
+];
+let [, startStatus, startBody] = startAnswers[0];
+// Mock: create OK, start answers as the case says, machine reports `error`.
 const server = createServer((req, res) => {
   const url = req.url ?? '';
   const method = req.method ?? 'GET';
@@ -28,7 +34,7 @@ const server = createServer((req, res) => {
     res.end(JSON.stringify(obj));
   };
   if (method === 'POST' && url === '/v1/machines') return json(201, { id: 'mX', name: 'boom', state: 'stopped' });
-  if (method === 'POST' && url === '/v1/machines/mX/start?waitReady=true') return json(500, { error: REASON });
+  if (method === 'POST' && url === '/v1/machines/mX/start?waitReady=true') return json(startStatus, startBody);
   if (method === 'GET' && url === '/v1/machines/mX') return json(200, { id: 'mX', state: 'error' });
   if (method === 'DELETE' && url === '/v1/machines/mX') { seen.deleted = true; res.writeHead(204); return res.end(); }
   res.writeHead(404); res.end('no route');
@@ -39,17 +45,21 @@ async function main(): Promise<void> {
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   const port = (server.address() as AddressInfo).port;
 
-  let threw = false;
-  let message = '';
-  try {
-    await Machine.create({ image: 'alpine' }, { target: 'cloud', baseUrl: `http://127.0.0.1:${port}`, apiKey: 'smk_t' });
-  } catch (e) {
-    threw = true;
-    message = e instanceof SmolError ? e.message : String(e);
+  for (const [name, status, body] of startAnswers) {
+    [startStatus, startBody] = [status, body];
+    seen.deleted = false;
+    let threw = false;
+    let message = '';
+    try {
+      await Machine.create({ image: 'alpine' }, { target: 'cloud', baseUrl: `http://127.0.0.1:${port}`, apiKey: 'smk_t' });
+    } catch (e) {
+      threw = true;
+      message = e instanceof SmolError ? e.message : String(e);
+    }
+    check(`${name}: create() rejects when the machine enters error state`, threw);
+    if (status === 500) check(`${name}: error message surfaces the reason`, message.includes(REASON), message);
+    check(`${name}: orphan machine was deleted (no leak)`, seen.deleted);
   }
-  check('create() rejects when the machine enters error state', threw);
-  check('error message surfaces the start-failure reason', message.includes(REASON), message);
-  check('orphan machine was deleted (no leak)', seen.deleted);
 
   console.log(`\n${passed} passed, ${failed} failed`);
   server.close();

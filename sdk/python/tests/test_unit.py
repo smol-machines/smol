@@ -365,18 +365,22 @@ def test_a_credential_value_never_shows_in_repr():
     assert "secret_x" not in repr(MachineConfig(credentials=[spec]))
 
 
-def test_native_config_forwards_gpu():
-    cfg = MachineConfig(resources=ResourceSpec(gpu=True, gpu_vram_mib=512))
-    res = _native_config("m", cfg)["resources"]
-    assert res["gpu"] is True
-    assert res["gpu_vram_mib"] == 512
+def test_native_config_forwards_gpu_and_image_only_when_set():
+    def native(**config):
+        return _native_config("m", MachineConfig(**config))
 
+    def resources(**spec):
+        return native(resources=ResourceSpec(**spec))["resources"]
 
-def test_native_config_omits_gpu_when_unset():
-    cfg = MachineConfig(resources=ResourceSpec(cpus=2))
-    res = _native_config("m", cfg)["resources"]
-    assert "gpu" not in res
-    assert "gpu_vram_mib" not in res
+    gpu, image = {"gpu", "gpu_vram_mib"}, {"image"}
+    for name, got, keys, want in [
+        ("gpu set", resources(gpu=True, gpu_vram_mib=512), gpu, {"gpu": True, "gpu_vram_mib": 512}),
+        ("gpu unset", resources(cpus=2), gpu, {}),
+        ("image set", native(image="python:3.12-slim"), image, {"image": "python:3.12-slim"}),
+        ("image unset", native(), image, {}),
+    ]:
+        sent = {key: value for key, value in got.items() if key in keys}
+        assert sent == want, f"{name}: {sent}"
 
 
 def test_native_config_forwards_scoped_egress():
@@ -390,15 +394,6 @@ def test_native_config_forwards_scoped_egress():
     res = _native_config("m", cfg)["resources"]
     assert res["allowed_cidrs"] == ["10.0.0.0/8"]
     assert res["allowed_hosts"] == ["api.example.com"]
-
-
-def test_native_config_forwards_image():
-    cfg = MachineConfig(image="python:3.12-slim")
-    assert _native_config("m", cfg)["image"] == "python:3.12-slim"
-
-
-def test_native_config_omits_image_when_unset():
-    assert "image" not in _native_config("m", MachineConfig())
 
 
 def test_native_config_forwards_forkable_lifecycle():
@@ -977,36 +972,24 @@ def test_pack_create_passes_network_false_to_the_native_engine():
 
 
 # --- resolve_network: a top-level `network` must not be dropped (Node parity) ---
-def test_toplevel_network_is_honoured_instead_of_dropped():
-    cfg = MachineConfig(image="alpine", network=True)
-    assert resolve_network(cfg) is True
-    assert _native_config("m", cfg)["resources"]["network"] is True
-
-
-def test_resources_network_still_wins_when_both_are_given():
-    cfg = MachineConfig(image="alpine", network=True, resources=ResourceSpec(network=False))
-    assert resolve_network(cfg) is False
-    assert _native_config("m", cfg)["resources"]["network"] is False
-
-
-def test_canonical_resources_network_is_unchanged():
-    cfg = MachineConfig(image="alpine", resources=ResourceSpec(network=True))
-    assert resolve_network(cfg) is True
-    assert _native_config("m", cfg)["resources"]["network"] is True
-
-
-def test_asking_for_neither_leaves_network_unset():
-    cfg = MachineConfig(image="alpine")
-    assert resolve_network(cfg) is None
-    assert "resources" not in _native_config("m", cfg)
-
-
-def test_toplevel_network_alone_still_emits_a_resources_block():
-    # The whole point of the fix: no ResourceSpec at all, network asked for at
-    # the top level, and the native config must still carry it.
-    cfg = MachineConfig(image="alpine", network=True)
-    native = _native_config("m", cfg)
-    assert native["resources"] == {"network": True}
+def test_network_resolves_from_the_top_level_and_from_resources():
+    for name, asked, resolved, sent in [
+        # With no ResourceSpec at all the native config must still carry it.
+        ("top level only", {"network": True}, True, {"network": True}),
+        (
+            "resources win over the top level",
+            {"network": True, "resources": ResourceSpec(network=False)},
+            False,
+            {"network": False},
+        ),
+        ("resources only", {"resources": ResourceSpec(network=True)}, True, {"network": True}),
+        ("neither", {}, None, None),
+    ]:
+        cfg = MachineConfig(image="alpine", **asked)
+        assert resolve_network(cfg) is resolved, name
+        native = _native_config("m", cfg)
+        assert native.get("resources") == sent, f"{name}: {native}"
+        assert ("resources" in native) == (sent is not None), name
 
 
 if __name__ == "__main__":
