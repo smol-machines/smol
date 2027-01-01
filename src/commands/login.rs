@@ -123,41 +123,62 @@ fn store_token(
 mod tests {
     use super::*;
 
-    /// Tests store_token logic by verifying the resulting SmolSettings struct directly.
-    /// Uses a helper that builds settings in-memory rather than going through env vars.
+    /// `store_token` finds its file through the process-wide `SMOLVM_CONFIG`, so it
+    /// runs in a child of this test binary, pointed at a scratch home.
     #[test]
-    fn store_token_populates_machines_and_cloud_for_smolmachines() {
-        // Simulate what store_token does without file I/O or env vars
-        let mut settings = SmolSettings::default();
-        let registry = smolvm::registry::SMOLMACHINES_REGISTRY;
-        let access_token = "test-access-token";
-        let refresh_token = Some("test-refresh-token".to_string());
-        let expires_at = Some(1700000000i64);
-
-        settings.machines.set_identity_token(registry, access_token);
-        if let Some(entry) = settings.machines.registries.get_mut(registry) {
-            entry.refresh_token = refresh_token.clone();
-            entry.expires_at = expires_at;
+    fn store_token_saves_each_login_where_the_cli_reads_it() {
+        const REGISTRY: &str = "SMOL_TEST_LOGIN_REGISTRY";
+        if let Ok(registry) = std::env::var(REGISTRY) {
+            store_token(
+                &registry,
+                format!("token-for-{registry}"),
+                Some(format!("refresh-for-{registry}")),
+                Some(1700000000),
+            )
+            .unwrap();
+            return;
         }
-        settings.cloud.api_key = Some(access_token.to_string());
-        settings.cloud.refresh_token = refresh_token;
-        settings.cloud.token_expires_at = expires_at;
 
-        // The Auth0 JWT is an identity token (exchanged at /v2/auth), NOT a
-        // direct-bearer credential — get_credentials must find nothing.
-        assert!(settings.machines.get_credentials(registry).is_none());
+        let home = tempfile::tempdir().unwrap();
+        let config = home.path().join("config.toml");
+        let log_in = |registry: &str| -> SmolSettings {
+            let child = std::process::Command::new(std::env::current_exe().unwrap())
+                .arg("store_token_saves_each_login_where_the_cli_reads_it")
+                .env(REGISTRY, registry)
+                .env("HOME", home.path())
+                .env("SMOLVM_CONFIG", &config)
+                .env_remove("SMOL_CLOUD_TOKEN")
+                .output()
+                .unwrap();
+            assert!(child.status.success(), "{child:?}");
+            toml::from_str(&std::fs::read_to_string(&config).unwrap()).unwrap()
+        };
+        let assert_smolmachines_login = |settings: &SmolSettings| {
+            let registry = smolvm::registry::SMOLMACHINES_REGISTRY;
+            let token = format!("token-for-{registry}");
+            let refresh = format!("refresh-for-{registry}");
+            // The registry takes this token only after the exchange at /v2/auth, so
+            // it must not be offered as a password.
+            assert!(settings.machines.get_credentials(registry).is_none());
+            let entry = &settings.machines.registries[registry];
+            assert_eq!(entry.identity_token.as_ref(), Some(&token));
+            assert_eq!(entry.refresh_token.as_ref(), Some(&refresh));
+            assert_eq!(entry.expires_at, Some(1700000000));
+            assert_eq!(settings.cloud.api_key.as_ref(), Some(&token));
+            assert_eq!(settings.cloud.refresh_token.as_ref(), Some(&refresh));
+            assert_eq!(settings.cloud.token_expires_at, Some(1700000000));
+        };
 
-        let entry = settings.machines.registries.get(registry).unwrap();
-        assert_eq!(entry.identity_token.as_deref(), Some("test-access-token"));
-        assert_eq!(entry.refresh_token.as_deref(), Some("test-refresh-token"));
+        assert_smolmachines_login(&log_in(smolvm::registry::SMOLMACHINES_REGISTRY));
+
+        // Another registry's token is its password, and leaves the cloud login alone.
+        let settings = log_in("ghcr.io");
+        assert_smolmachines_login(&settings);
+        let credentials = settings.machines.get_credentials("ghcr.io").unwrap();
+        assert_eq!(credentials.password, "token-for-ghcr.io");
+        let entry = &settings.machines.registries["ghcr.io"];
+        assert_eq!(entry.refresh_token.as_deref(), Some("refresh-for-ghcr.io"));
         assert_eq!(entry.expires_at, Some(1700000000));
-
-        assert_eq!(settings.cloud.api_key.as_deref(), Some("test-access-token"));
-        assert_eq!(
-            settings.cloud.refresh_token.as_deref(),
-            Some("test-refresh-token")
-        );
-        assert_eq!(settings.cloud.token_expires_at, Some(1700000000));
     }
 
     /// Re-login over a legacy direct-bearer entry must switch it to the
@@ -175,38 +196,5 @@ mod tests {
         assert_eq!(entry.username, None);
         assert_eq!(entry.password, None);
         assert!(settings.machines.get_credentials(registry).is_none());
-    }
-
-    #[test]
-    fn store_token_does_not_set_cloud_for_other_registries() {
-        let mut settings = SmolSettings::default();
-        let registry = "ghcr.io";
-
-        settings.machines.set_token(registry, "ghcr-token");
-
-        let creds = settings.machines.get_credentials(registry).unwrap();
-        assert_eq!(creds.password, "ghcr-token");
-
-        // Cloud section should NOT be populated for non-smolmachines registries
-        assert!(settings.cloud.api_key.is_none());
-    }
-
-    #[test]
-    fn store_token_roundtrips_through_toml() {
-        let mut settings = SmolSettings::default();
-        settings.machines.set_token("custom.io", "my-token");
-        if let Some(entry) = settings.machines.registries.get_mut("custom.io") {
-            entry.refresh_token = Some("refresh-xyz".to_string());
-            entry.expires_at = Some(1800000000);
-        }
-
-        let serialized = toml::to_string_pretty(&settings).unwrap();
-        let reloaded: SmolSettings = toml::from_str(&serialized).unwrap();
-
-        let creds = reloaded.machines.get_credentials("custom.io").unwrap();
-        assert_eq!(creds.password, "my-token");
-        let entry = reloaded.machines.registries.get("custom.io").unwrap();
-        assert_eq!(entry.refresh_token.as_deref(), Some("refresh-xyz"));
-        assert_eq!(entry.expires_at, Some(1800000000));
     }
 }
