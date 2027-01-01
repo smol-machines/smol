@@ -65,7 +65,11 @@ impl MoveCmd {
         // Ask before pausing for the same reason: a cloud that cannot continue
         // this machine would only say so after the whole upload.
         if can_ask_first(&record) {
-            let wanted = smolvm::portable_checkpoint::capture_requirements(name)?;
+            let wanted = if self.keep_local {
+                smolvm::portable_checkpoint::capture_requirements(name)?
+            } else {
+                smolvm::portable_checkpoint::pause_requirements(name)?
+            };
             client
                 .check_checkpoint_format_cancellable(
                     &cloud_requirements(wanted),
@@ -151,19 +155,20 @@ impl MoveCmd {
 
 /// Whether the cloud can be asked before anything is interrupted. A machine
 /// that is already paused, as after a move that failed, has nothing left to
-/// interrupt. One with a bucket mounted can be paused but not described first:
-/// the engine describes only what it could capture and leave running.
+/// interrupt.
 fn can_ask_first(record: &smolvm::config::VmRecord) -> bool {
-    record.state != smolvm::config::RecordState::Paused && record.remote_volumes.is_empty()
+    record.state != smolvm::config::RecordState::Paused
 }
 
-/// What the cloud needs to know to say whether it can continue a machine.
+/// What the cloud needs to know to say whether it can continue a machine. The
+/// version is the oldest that can, as the saved machine itself will say: a
+/// server a release behind this one can usually continue it.
 fn cloud_requirements(
     local: smolvm::portable_checkpoint::CheckpointRequirements,
 ) -> smol_cloud::types::CheckpointRequirements {
     smol_cloud::types::CheckpointRequirements {
         architecture: local.architecture,
-        engine_version: local.engine_version,
+        engine_version: local.oldest_engine,
         format_version: local.format_version,
         device_profile: local.device_profile,
     }
@@ -267,7 +272,10 @@ fn had_network(artifact: &std::path::Path) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{can_ask_first, cannot_continue, cloud_image, limits_outbound, registry_image};
+    use super::{
+        can_ask_first, cannot_continue, cloud_image, cloud_requirements, limits_outbound,
+        registry_image,
+    };
     use smolvm::config::VmRecord;
     use smolvm_protocol::{EgressRule, RuleAction};
 
@@ -282,6 +290,24 @@ mod tests {
         let said = cannot_continue("dev", &offline).to_string();
         assert!(said.contains("request failed"), "{said}");
         assert!(said.ends_with("'dev' is still running here"), "{said}");
+    }
+
+    #[test]
+    fn the_cloud_is_asked_for_the_oldest_engine_that_can_continue_it() {
+        let wanted = cloud_requirements(smolvm::portable_checkpoint::CheckpointRequirements {
+            name: "dev".into(),
+            created_at: 1,
+            pid: None,
+            pid_start_time: None,
+            architecture: "arm64".into(),
+            engine_version: "1.47.2".into(),
+            oldest_engine: "1.38.0".into(),
+            format_version: 1,
+            device_profile: "default".into(),
+            cpus: 1,
+            memory_mib: 512,
+        });
+        assert_eq!(wanted.engine_version, "1.38.0");
     }
 
     #[test]
