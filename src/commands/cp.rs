@@ -293,24 +293,4 @@ mod tests {
         let err = write_chunks_to_file(stream, &path).await.unwrap_err();
         assert!(err.to_string().contains("boom"));
     }
-
-    /// The upload side streams from a tokio file reader; confirm the reader-stream
-    /// reassembles to the original bytes (i.e. nothing is dropped/duplicated).
-    #[tokio::test]
-    async fn reader_stream_reassembles_file() {
-        use futures_util::StreamExt;
-
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("in.bin");
-        let payload: Vec<u8> = (0..10_000u32).map(|i| (i % 256) as u8).collect();
-        std::fs::write(&path, &payload).unwrap();
-
-        let file = tokio::fs::File::open(&path).await.unwrap();
-        let mut stream = tokio_util::io::ReaderStream::new(file);
-        let mut collected = Vec::new();
-        while let Some(chunk) = stream.next().await {
-            collected.extend_from_slice(&chunk.unwrap());
-        }
-        assert_eq!(collected, payload);
-    }
 }

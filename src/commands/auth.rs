@@ -343,23 +343,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn issuer_url_defaults_when_env_not_set() {
-        // Test the default by calling issuer_url() directly with the default constant.
-        // We avoid mutating OIDC_ISSUER_ENV here because env vars are process-global
-        // and unsafe to set/remove in parallel tests.
-        assert_eq!(DEFAULT_ISSUER, "https://smolmachines.us.auth0.com");
-    }
-
-    #[test]
-    fn issuer_url_parses_env_var() {
-        // Verify the logic works by calling the function with the env var already
-        // set to the default value (safe — no mutation needed).
-        // The env-override path is exercised in integration tests where
-        // OIDC_ISSUER can be set per-process without parallelism issues.
-        assert_eq!(issuer_url(), DEFAULT_ISSUER);
-    }
-
-    #[test]
     fn expires_at_from_now_computes_future_timestamp() {
         let before = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)

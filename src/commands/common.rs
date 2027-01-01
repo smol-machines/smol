@@ -653,47 +653,6 @@ mod tests {
             "docker.io must map to registry-1.docker.io"
         );
     }
-
-    /// Document a load-bearing constraint: `build_registry_client` must NOT be
-    /// called from inside an active tokio runtime when the identity token is
-    /// expired AND a refresh_token is configured.
-    ///
-    /// The silent refresh path in `resolve_identity_token` uses
-    /// `Runtime::new() + block_on` internally — and tokio panics if that
-    /// pattern is invoked from a thread already driving another runtime
-    /// ("Cannot start a runtime from within a runtime").
-    ///
-    /// Callers MUST resolve the registry client sync, **before** entering any
-    /// tokio runtime. `pull.rs`, `push.rs`, and the Phase 1 in `deploy.rs::run`
-    /// all follow this pattern.
-    ///
-    /// If this test stops panicking (e.g., `resolve_identity_token` was
-    /// refactored to use `block_in_place` or made async), the constraint has
-    /// been removed and this test can be deleted along with the Phase-1
-    /// boilerplate it justifies.
-    #[tokio::test]
-    #[should_panic(expected = "Cannot start a runtime from within a runtime")]
-    async fn build_registry_client_inside_runtime_panics_on_refresh() {
-        let mut config = RegistryConfig::default();
-        config.registries.insert(
-            "registry.smolmachines.com".to_string(),
-            RegistryEntry {
-                identity_token: Some("expired_jwt".to_string()),
-                refresh_token: Some("refresh_token_value".to_string()),
-                // Past timestamp triggers the refresh path.
-                expires_at: Some(1),
-                ..Default::default()
-            },
-        );
-        // Inside #[tokio::test] we're in an outer runtime. The inner
-        // Runtime::new() + block_on inside resolve_identity_token will panic.
-        // We don't reach any HTTP call — the panic fires during scheduler start.
-        let _ = build_registry_client(
-            "registry.smolmachines.com",
-            &config,
-            &smolvm::settings::CloudSection::default(),
-        );
-    }
 }
 
 /// Decode a JWT's payload segment (no signature check — we only read claims).

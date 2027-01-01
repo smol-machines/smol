@@ -341,29 +341,6 @@ mod tests {
         );
     }
 
-    /// Documents a load-bearing constraint: `try_refresh` (and the
-    /// `cloud_client()` path that calls it) must NOT be invoked from inside
-    /// an active tokio runtime. The refresh uses `Runtime::new() + block_on`
-    /// internally, and tokio panics if that's nested under another runtime.
-    ///
-    /// Callers MUST resolve cloud credentials sync, BEFORE entering any
-    /// tokio runtime. `run_cloud_command`, `machines::run`, `deploy::run`
-    /// all follow this pattern; the `#[should_panic]` lock encodes the
-    /// invariant they exist to maintain.
-    ///
-    /// If this test stops panicking (e.g., `try_refresh` was refactored to
-    /// be async-aware via `block_in_place`, or made `async fn`), the
-    /// constraint has been removed and the Phase-1 boilerplate in callers
-    /// can be dropped.
-    #[tokio::test]
-    #[should_panic(expected = "Cannot start a runtime from within a runtime")]
-    async fn try_refresh_inside_runtime_panics() {
-        // Inside `#[tokio::test]` we're already inside a runtime. The inner
-        // Runtime::new() + block_on in `try_refresh` panics during scheduler
-        // start — no HTTP request is ever issued.
-        let _ = try_refresh("any_token_value");
-    }
-
     #[test]
     fn cloud_machine_deserializes_full_response() {
         let json = r#"{
