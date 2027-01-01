@@ -2,14 +2,14 @@
 //! method, with arguments and replies as JSON in snake_case.
 //!
 //! A machine handle is only its name — the engine runtime keeps every machine
-//! keyed by name — so most ops take `{"name": ...}`. Exec streams and exec
-//! cancellers are the two live objects; they are kept in registries here and
-//! referred to from Go by a numeric id.
+//! keyed by name — so most ops take `{"name": ...}`. Streams, interactive
+//! sessions and exec cancellers are the live objects; they are kept in
+//! registries here and referred to from Go by a numeric id.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{channel, Receiver};
+use std::sync::mpsc::{channel, sync_channel, Receiver, SyncSender};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
@@ -21,9 +21,11 @@ use serde_json::{json, Value};
 use smolvm::agent::{ExecEvent, HostMount, VmResources};
 use smolvm::data::network::{PortMapping, PortProtocol};
 use smolvm::data::resources::{DEFAULT_MICROVM_CPU_COUNT, DEFAULT_MICROVM_MEMORY_MIB};
-use smolvm::embedded::{runtime, EmbeddedRuntime, ExecCancel, MachineSpec, ResizeSpec};
+use smolvm::embedded::{
+    runtime, EmbeddedRuntime, ExecCancel, ExecSession, ExecSessionOptions, MachineSpec, ResizeSpec,
+};
 
-use crate::{code_and_message, CallError, CallResult, Payload, CANCELLED, SMOLVM_ERROR};
+use crate::{code_and_message, CallError, CallResult, Payload, CANCELLED, CONFLICT, SMOLVM_ERROR};
 
 pub(crate) fn dispatch(op: &str, args: Value, payload: &mut Payload) -> CallResult {
     match op {
@@ -42,6 +44,8 @@ pub(crate) fn dispatch(op: &str, args: Value, payload: &mut Payload) -> CallResu
         }
         "set_egress_policy" => set_egress_policy(parse(args)?),
         "set_credentials" => set_credentials(parse(args)?),
+        "set_env" => set_env(parse(args)?),
+        "set_labels" => set_labels(parse(args)?),
         "update_credential_values" => {
             let a: CredentialValuesArgs = parse(args)?;
             rt()?.supply_credential_values(&a.name, a.values)?;
@@ -102,6 +106,23 @@ pub(crate) fn dispatch(op: &str, args: Value, payload: &mut Payload) -> CallResu
             payload.output = Some(data);
             Ok(json!({ "len": len }))
         }
+        // The workload log lives on the host beside the machine, so a local
+        // machine's log is readable even while it is stopped.
+        "logs" => {
+            let a: LogArgs = parse(args)?;
+            let data = rt()?.workload_log(&a.name, a.tail)?;
+            let len = data.len();
+            payload.output = Some(data);
+            Ok(json!({ "len": len }))
+        }
+        "console_log" => {
+            let a: LogArgs = parse(args)?;
+            let data = rt()?.console_log(&a.name, a.tail)?;
+            let len = data.len();
+            payload.output = Some(data);
+            Ok(json!({ "len": len }))
+        }
+        "logs_stream_open" => logs_stream_open(parse(args)?),
         "published_ports" => {
             let a: Named = parse(args)?;
             let record = rt()?.machine_record(&a.name)?.ok_or_else(|| {
@@ -154,6 +175,43 @@ pub(crate) fn dispatch(op: &str, args: Value, payload: &mut Payload) -> CallResu
             let a: Id = parse(args)?;
             if let Some(stream) = streams().lock().expect("stream registry").remove(&a.id) {
                 stream.cancel.cancel();
+            }
+            Ok(Value::Null)
+        }
+        "session_open" => session_open(parse(args)?),
+        "session_write" => {
+            let a: Id = parse(args)?;
+            let session = session_of(a.id)?;
+            // In pieces, so one large write cannot exceed the guest's frame
+            // limit. An empty write sends nothing: to the guest an empty
+            // stdin frame means end of input.
+            for chunk in payload.input.chunks(STDIN_CHUNK_BYTES) {
+                session.write_stdin(chunk.to_vec())?;
+            }
+            Ok(Value::Null)
+        }
+        "session_stdin_close" => {
+            let a: Id = parse(args)?;
+            session_of(a.id)?.close_stdin()?;
+            Ok(Value::Null)
+        }
+        "session_resize" => {
+            let a: SessionResizeArgs = parse(args)?;
+            session_of(a.id)?.resize(a.cols, a.rows)?;
+            Ok(Value::Null)
+        }
+        "session_next" => session_next(parse(args)?),
+        "session_kill" => {
+            let a: Id = parse(args)?;
+            if let Some(session) = sessions().lock().expect("session registry").get(&a.id) {
+                session.kill();
+            }
+            Ok(Value::Null)
+        }
+        "session_close" => {
+            let a: Id = parse(args)?;
+            if let Some(session) = sessions().lock().expect("session registry").remove(&a.id) {
+                session.kill();
             }
             Ok(Value::Null)
         }
@@ -336,6 +394,10 @@ struct MachineConfig {
     workdir: Option<String>,
     #[serde(default)]
     user: Option<String>,
+    /// Workload command overriding the image entrypoint/CMD. Empty keeps the
+    /// image's own, as every other creation path does.
+    #[serde(default)]
+    command: Vec<String>,
     #[serde(default)]
     mounts: Vec<MountConfig>,
     #[serde(default)]
@@ -538,6 +600,55 @@ struct RunArgs {
     command: Vec<String>,
     #[serde(default)]
     options: ExecOptions,
+}
+
+/// A log read: `tail` lines, or the whole log when absent.
+#[derive(Deserialize)]
+struct LogArgs {
+    name: String,
+    #[serde(default)]
+    tail: Option<usize>,
+}
+
+#[derive(Deserialize)]
+struct SetEnvArgs {
+    name: String,
+    env: Vec<EnvVar>,
+}
+
+#[derive(Deserialize)]
+struct SetLabelsArgs {
+    name: String,
+    /// A `null` value removes the label; a string sets or replaces it.
+    labels: BTreeMap<String, Option<String>>,
+}
+
+/// Options of an interactive exec session, as the Go SDK sends them.
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct SessionOptions {
+    env: Vec<EnvVar>,
+    workdir: Option<String>,
+    timeout_ms: Option<u64>,
+    user: Option<String>,
+    tty: bool,
+    cols: u16,
+    rows: u16,
+}
+
+#[derive(Deserialize)]
+struct SessionOpenArgs {
+    name: String,
+    command: Vec<String>,
+    #[serde(default)]
+    options: SessionOptions,
+}
+
+#[derive(Deserialize)]
+struct SessionResizeArgs {
+    id: u64,
+    cols: u16,
+    rows: u16,
 }
 
 // ---------------------------------------------------------------------------
@@ -815,6 +926,7 @@ fn create(c: MachineConfig) -> CallResult {
         // persists them separately and its DNS filter enforces them.
         allowed_hosts: c.resources.allowed_hosts.unwrap_or_default(),
         credentials,
+        command: c.command,
         ..Default::default()
     };
     let name = spec.name.clone();
@@ -913,6 +1025,20 @@ fn set_egress_policy(a: EgressArgs) -> CallResult {
             hosts: a.hosts,
         },
     )?;
+    Ok(Value::Null)
+}
+
+/// Replace the machine's environment: commands started from now on get the
+/// new set. The engine records it whether the machine runs or is stopped.
+fn set_env(a: SetEnvArgs) -> CallResult {
+    let env = a.env.into_iter().map(|v| (v.key, v.value)).collect();
+    rt()?.set_machine_env(&a.name, env)?;
+    Ok(Value::Null)
+}
+
+/// Set each label with a value and remove each `null` one.
+fn set_labels(a: SetLabelsArgs) -> CallResult {
+    rt()?.set_machine_labels(&a.name, a.labels)?;
     Ok(Value::Null)
 }
 
@@ -1075,6 +1201,215 @@ fn cancels() -> &'static Mutex<HashMap<u64, ExecCancel>> {
     CANCELS.get_or_init(Default::default)
 }
 
+// ---------------------------------------------------------------------------
+// Interactive exec sessions
+// ---------------------------------------------------------------------------
+
+/// Most stdin bytes sent to the guest in one frame, as for a plain exec's.
+const STDIN_CHUNK_BYTES: usize = 256 * 1024;
+
+/// The live interactive sessions, referred to from Go by a numeric id.
+/// Closing one kills its command, as abandoning an exec stream does.
+fn sessions() -> &'static Mutex<HashMap<u64, ExecSession>> {
+    static SESSIONS: OnceLock<Mutex<HashMap<u64, ExecSession>>> = OnceLock::new();
+    SESSIONS.get_or_init(Default::default)
+}
+
+fn session_of(id: u64) -> Result<ExecSession, CallError> {
+    sessions()
+        .lock()
+        .expect("session registry")
+        .get(&id)
+        .cloned()
+        .ok_or_else(|| CallError::new(CONFLICT, "the session was closed"))
+}
+
+/// Start an interactive session and return its id once the command runs, so
+/// a command the machine cannot start fails here. `session_next` drains its
+/// events; `session_kill` kills it; `session_close` removes it.
+fn session_open(a: SessionOpenArgs) -> CallResult {
+    if a.options.timeout_ms == Some(0) {
+        return Err(CallError::config(
+            "a session timeout must be greater than zero",
+        ));
+    }
+    let options = ExecSessionOptions {
+        env: a
+            .options
+            .env
+            .into_iter()
+            .map(|v| (v.key, v.value))
+            .collect(),
+        workdir: a.options.workdir,
+        user: a.options.user,
+        timeout: a.options.timeout_ms.map(Duration::from_millis),
+        tty: a.options.tty,
+        cols: a.options.cols,
+        rows: a.options.rows,
+    };
+    let session = rt()?.exec_session_open(&a.name, a.command, options)?;
+    let id = next_id();
+    sessions()
+        .lock()
+        .expect("session registry")
+        .insert(id, session);
+    Ok(json!(id))
+}
+
+/// Block for the session's next event; `null` once it has ended and every
+/// event was read, or it was closed: a close from another goroutine is how a
+/// reader is told to stop, not a failure of its read.
+fn session_next(a: Id) -> CallResult {
+    let Ok(session) = session_of(a.id) else {
+        return Ok(Value::Null);
+    };
+    Ok(session.next_event().map(event_value).unwrap_or(Value::Null))
+}
+
+// ---------------------------------------------------------------------------
+// Log following
+// ---------------------------------------------------------------------------
+
+/// Pieces of a followed log that may wait for their reader (64 KiB each at
+/// most, after the first). Past that the follower stops reading the file, so
+/// a slow reader costs no memory.
+const LOG_FOLLOW_CHUNKS: usize = 16;
+
+/// The last `lines` lines of `log` (all of it when `None`), reaching into its
+/// rotated files, and the offset in the live file where they end. Following
+/// from that offset neither repeats nor misses what is written meanwhile,
+/// which asking for the file's length after a separate read would.
+fn log_snapshot(log: &Path, lines: Option<usize>) -> std::io::Result<(Vec<u8>, u64)> {
+    use smolvm::workload_log::{follow, read_all};
+    let mut attempts = 0;
+    loop {
+        // One pass of `follow` reads the live file to its end, with the
+        // engine's rules for opening it, and says exactly how much that was.
+        let mut content = Vec::new();
+        let passed = std::cell::Cell::new(false);
+        follow(log, 0, &mut content, Duration::ZERO, || {
+            passed.replace(true)
+        })?;
+        let offset = content.len() as u64;
+        for n in 1.. {
+            let newlines = content.iter().filter(|b| **b == b'\n').count();
+            if lines.is_some_and(|lines| newlines > lines) {
+                break;
+            }
+            let mut older = read_all(Path::new(&format!("{}.{n}", log.display())))?;
+            if older.is_empty() {
+                break;
+            }
+            older.append(&mut content);
+            content = older;
+        }
+        // A rotation between those reads moved the live content into a file
+        // read after it, so it is in there twice: read again.
+        attempts += 1;
+        let length = std::fs::symlink_metadata(log).map_or(0, |meta| meta.len());
+        if length < offset && attempts < 5 {
+            continue;
+        }
+        if let Some(lines) = lines {
+            content.drain(..last_lines_start(&content, lines));
+        }
+        return Ok((content, offset));
+    }
+}
+
+/// Where the last `lines` lines of `bytes` start.
+fn last_lines_start(bytes: &[u8], lines: usize) -> usize {
+    if lines == 0 {
+        return bytes.len();
+    }
+    // A trailing newline ends the last line rather than starting another.
+    let body = bytes.strip_suffix(b"\n").unwrap_or(bytes);
+    body.iter()
+        .enumerate()
+        .rev()
+        .filter(|(_, byte)| **byte == b'\n')
+        .nth(lines - 1)
+        .map_or(0, |(at, _)| at + 1)
+}
+
+/// Follow the machine's workload log on a worker thread and register it as a
+/// stream, so the same `stream_next`/`stream_kill`/`stream_close` ops that
+/// drain an exec drain it. The last `tail` lines are delivered first, then
+/// whatever the workload writes as it is written.
+fn logs_stream_open(a: LogArgs) -> CallResult {
+    let log = rt()?.workload_log_path(&a.name)?;
+    let cancel = ExecCancel::new();
+    let worker_cancel = cancel.clone();
+    let (tx, rx) = sync_channel::<ExecEvent>(LOG_FOLLOW_CHUNKS);
+    let err_tx = tx.clone();
+    let tail = a.tail;
+    std::thread::spawn(move || {
+        let outcome = (|| -> smolvm::Result<()> {
+            let (shown, offset) = log_snapshot(&log, tail)?;
+            if !shown.is_empty() && tx.send(ExecEvent::Stdout(shown)).is_err() {
+                return Ok(()); // closed before its first read
+            }
+            let mut sink = ChannelSink {
+                tx: tx.clone(),
+                cancelled: &worker_cancel,
+            };
+            smolvm::workload_log::follow(
+                &log,
+                offset,
+                &mut sink,
+                Duration::from_millis(200),
+                || worker_cancel.is_cancelled(),
+            )?;
+            Ok(())
+        })();
+        if let Err(e) = outcome {
+            // The reader closing the stream is its own doing, not a failure.
+            if !worker_cancel.is_cancelled() {
+                let (_, message) = code_and_message(&e);
+                let _ = err_tx.send(ExecEvent::Error(message));
+            }
+        }
+        // Senders drop here, so the channel closes and `stream_next` ends.
+    });
+    let id = next_id();
+    streams().lock().expect("stream registry").insert(
+        id,
+        Stream {
+            rx: Arc::new(Mutex::new(rx)),
+            cancel,
+        },
+    );
+    Ok(json!(id))
+}
+
+/// Writes log bytes into the follow stream's channel, as `follow` reads them.
+struct ChannelSink<'a> {
+    tx: SyncSender<ExecEvent>,
+    cancelled: &'a ExecCancel,
+}
+
+impl std::io::Write for ChannelSink<'_> {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        if self.cancelled.is_cancelled() {
+            // The reader is gone: report a closed pipe so `follow` stops.
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::BrokenPipe,
+                "the log follower was closed",
+            ));
+        }
+        self.tx
+            .send(ExecEvent::Stdout(bytes.to_vec()))
+            .map_err(|_| {
+                std::io::Error::new(std::io::ErrorKind::BrokenPipe, "the log stream was closed")
+            })?;
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
 /// Start a command streaming on a worker thread and return the stream's id.
 /// `stream_next` drains it; `stream_kill` kills the command.
 fn stream_open(a: ExecArgs) -> CallResult {
@@ -1127,5 +1462,75 @@ fn stream_next(a: Id) -> CallResult {
         Ok(_) if cancel.is_cancelled() => Ok(Value::Null),
         Ok(ev) => Ok(event_value(ev)),
         Err(_) => Ok(Value::Null),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write as _;
+
+    /// A log path in a directory of its own, removed when dropped.
+    struct TempLog(PathBuf);
+
+    impl TempLog {
+        fn new(name: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!("smol-go-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            Self(dir.join("workload.log"))
+        }
+
+        fn rotated(&self, n: usize) -> String {
+            format!("{}.{n}", self.0.display())
+        }
+    }
+
+    impl Drop for TempLog {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(self.0.parent().unwrap());
+        }
+    }
+
+    #[test]
+    fn a_log_snapshot_tails_across_rotated_files() {
+        let log = TempLog::new("tail");
+        assert_eq!(log_snapshot(&log.0, Some(3)).unwrap(), (Vec::new(), 0));
+        std::fs::write(log.rotated(2), "a\nb\n").unwrap();
+        std::fs::write(log.rotated(1), "c\nd\n").unwrap();
+        std::fs::write(&log.0, "e\nf\n").unwrap();
+        let tail = |lines| String::from_utf8(log_snapshot(&log.0, lines).unwrap().0).unwrap();
+        assert_eq!(tail(Some(0)), "");
+        assert_eq!(tail(Some(1)), "f\n");
+        assert_eq!(tail(Some(2)), "e\nf\n");
+        assert_eq!(tail(Some(3)), "d\ne\nf\n");
+        assert_eq!(tail(Some(50)), "a\nb\nc\nd\ne\nf\n");
+        assert_eq!(tail(None), "a\nb\nc\nd\ne\nf\n");
+        // The offset counts the live file only.
+        assert_eq!(log_snapshot(&log.0, None).unwrap().1, 4);
+    }
+
+    /// The snapshot and what follows its offset are the whole log, each byte
+    /// once, however the writer's lines fall around the snapshot.
+    #[test]
+    fn following_a_snapshot_neither_repeats_nor_misses_a_line() {
+        let log = TempLog::new("follow");
+        let mut file = std::fs::File::create(&log.0).unwrap();
+        let writer = std::thread::spawn(move || {
+            for n in 0..50_000 {
+                writeln!(file, "line {n}").unwrap();
+            }
+        });
+        while std::fs::metadata(&log.0).unwrap().len() == 0 {
+            std::thread::yield_now();
+        }
+        let snapshots: Vec<_> = (0..20)
+            .map(|_| log_snapshot(&log.0, None).unwrap())
+            .collect();
+        writer.join().unwrap();
+        let whole = std::fs::read(&log.0).unwrap();
+        for (shown, offset) in snapshots {
+            assert!(shown == whole[..offset as usize]);
+        }
     }
 }

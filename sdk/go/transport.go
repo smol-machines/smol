@@ -11,6 +11,18 @@ import (
 	"time"
 )
 
+// interactiveSession is the transport-level face of one interactive exec
+// session; ExecSession is the public wrapper. next returns nil once the
+// session has ended and every event was read.
+type interactiveSession interface {
+	writeStdin(ctx context.Context, data []byte) error
+	closeStdin(ctx context.Context) error
+	resize(ctx context.Context, cols, rows int) error
+	next(ctx context.Context) (*ExecEvent, error)
+	kill(ctx context.Context) error
+	close(ctx context.Context) error
+}
+
 // transport is the seam that lets one Machine API drive either the embedded
 // local engine or the Smol Cloud control plane, chosen at connect time.
 // Features a backend lacks return ErrNotSupported.
@@ -54,6 +66,9 @@ type transport interface {
 	pack(ctx context.Context, output string) (string, error)
 	describe(ctx context.Context) (map[string]any, error)
 	logs(ctx context.Context, tail int) (string, error)
+	logsStream(ctx context.Context, tail int) iter.Seq2[[]byte, error]
+	consoleLog(ctx context.Context, tail int) (string, error)
+	execInteractive(ctx context.Context, command []string, opts *InteractiveOptions) (interactiveSession, error)
 	exportArtifact(ctx context.Context) (map[string]any, error)
 	publishCacheDisk(ctx context.Context) (*PublishedCacheDisk, error)
 	startJob(ctx context.Context, command []string, opts JobOptions) (*JobInfo, error)
