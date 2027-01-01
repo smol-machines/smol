@@ -767,38 +767,29 @@ fn export_layer(
 mod split_command_tests {
     use super::split_command;
 
-    fn v(parts: &[&str]) -> Vec<String> {
-        parts.iter().map(|s| s.to_string()).collect()
-    }
-
     #[test]
-    fn splits_multiword_entrypoint() {
-        assert_eq!(
-            split_command("python3 -m http.server 8080"),
-            v(&["python3", "-m", "http.server", "8080"])
-        );
-    }
-
-    #[test]
-    fn single_token_unchanged() {
-        assert_eq!(split_command("nginx"), v(&["nginx"]));
-    }
-
-    #[test]
-    fn honors_quotes() {
-        assert_eq!(
-            split_command("sh -c 'echo hi there'"),
-            v(&["sh", "-c", "echo hi there"])
-        );
-        assert_eq!(
-            split_command("sh -c \"echo hi there\""),
-            v(&["sh", "-c", "echo hi there"])
-        );
-    }
-
-    #[test]
-    fn collapses_whitespace_and_trims() {
-        assert_eq!(split_command("  a   b  "), v(&["a", "b"]));
-        assert!(split_command("").is_empty());
+    fn splits_a_command_as_a_shell_would() {
+        for (name, command, want) in [
+            (
+                "several words",
+                "python3 -m http.server 8080",
+                &["python3", "-m", "http.server", "8080"][..],
+            ),
+            ("one word", "nginx", &["nginx"]),
+            (
+                "single quotes",
+                "sh -c 'echo hi there'",
+                &["sh", "-c", "echo hi there"],
+            ),
+            (
+                "double quotes",
+                "sh -c \"echo hi there\"",
+                &["sh", "-c", "echo hi there"],
+            ),
+            ("extra whitespace", "  a   b  ", &["a", "b"]),
+            ("empty", "", &[]),
+        ] {
+            assert_eq!(split_command(command), want, "{name}");
+        }
     }
 }

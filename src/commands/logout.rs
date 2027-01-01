@@ -71,34 +71,25 @@ mod tests {
     }
 
     #[test]
-    fn logout_clears_parallel_cloud_session() {
-        let mut settings = logged_in_to_cloud();
-        assert!(revoke(
-            &mut settings,
-            smolvm::registry::SMOLMACHINES_REGISTRY
-        ));
-        // Both stores must be empty — a lingering refresh token is the bug.
-        assert!(!settings
-            .machines
-            .registries
-            .contains_key(smolvm::registry::SMOLMACHINES_REGISTRY));
-        assert!(settings.cloud.api_key.is_none());
-        assert!(settings.cloud.refresh_token.is_none());
-        assert!(settings.cloud.token_expires_at.is_none());
-    }
-
-    #[test]
-    fn logout_clears_cloud_even_when_registry_entry_absent() {
-        // Stores drifted: registry map empty but cloud session still live.
-        let mut settings = SmolSettings::default();
-        settings.cloud.api_key = Some("access-token".to_string());
-        settings.cloud.refresh_token = Some("refresh-token".to_string());
-        assert!(revoke(
-            &mut settings,
-            smolvm::registry::SMOLMACHINES_REGISTRY
-        ));
-        assert!(settings.cloud.api_key.is_none());
-        assert!(settings.cloud.refresh_token.is_none());
+    fn logout_clears_the_registry_entry_and_the_cloud_session() {
+        let registry = smolvm::registry::SMOLMACHINES_REGISTRY;
+        let mut cloud_only = SmolSettings::default();
+        cloud_only.cloud.api_key = Some("access-token".to_string());
+        cloud_only.cloud.refresh_token = Some("refresh-token".to_string());
+        for (name, mut settings) in [
+            ("both stores", logged_in_to_cloud()),
+            ("registry entry already gone", cloud_only),
+        ] {
+            assert!(revoke(&mut settings, registry), "{name}");
+            // A lingering refresh token would keep the session alive.
+            assert!(
+                !settings.machines.registries.contains_key(registry),
+                "{name}"
+            );
+            assert!(settings.cloud.api_key.is_none(), "{name}");
+            assert!(settings.cloud.refresh_token.is_none(), "{name}");
+            assert!(settings.cloud.token_expires_at.is_none(), "{name}");
+        }
     }
 
     #[test]

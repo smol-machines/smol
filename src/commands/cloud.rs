@@ -456,17 +456,18 @@ mod best_effort_tests {
     }
 
     #[tokio::test]
-    async fn best_effort_401_degrades_to_none() {
-        let base = spawn_once("HTTP/1.1 401 Unauthorized", r#"{"error":"unauthorized"}"#);
-        let out = list_machines_best_effort(&client(), &base).await.unwrap();
-        assert!(out.is_none(), "a 401 must degrade to Ok(None), got {out:?}");
-    }
-
-    #[tokio::test]
-    async fn best_effort_403_degrades_to_none() {
-        let base = spawn_once("HTTP/1.1 403 Forbidden", r#"{"error":"forbidden"}"#);
-        let out = list_machines_best_effort(&client(), &base).await.unwrap();
-        assert!(out.is_none(), "a 403 must degrade to Ok(None), got {out:?}");
+    async fn best_effort_rejected_credentials_degrade_to_none() {
+        for (status_line, body) in [
+            ("HTTP/1.1 401 Unauthorized", r#"{"error":"unauthorized"}"#),
+            ("HTTP/1.1 403 Forbidden", r#"{"error":"forbidden"}"#),
+        ] {
+            let base = spawn_once(status_line, body);
+            let out = list_machines_best_effort(&client(), &base).await.unwrap();
+            assert!(
+                out.is_none(),
+                "{status_line} must degrade to Ok(None), got {out:?}"
+            );
+        }
     }
 
     #[tokio::test]
