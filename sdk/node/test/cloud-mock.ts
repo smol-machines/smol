@@ -25,7 +25,7 @@ const check = (label: string, ok: boolean, detail = "") => {
 };
 
 // --- in-memory mock cloud ---
-const seen: any = { auth: null, execBody: null, execBodies: [] as any[] };
+const seen: any = { auth: null, execBody: null, execBodies: [] as any[], lifecycle: [] as string[] };
 // Whether the mock control plane echoes a per-command `user` (a current one
 // does; one that predates the field silently drops it and echoes nothing).
 let echoUser = true;
@@ -124,6 +124,7 @@ const server = createServer(async (req, res) => {
   }
   if (method === "POST" && url.startsWith("/v1/machines/m1/start")) {
     seen.startUrl = url;
+    seen.lifecycle.push(`${method} ${url}`);
     return json(200, { state: "started", ready: false });
   }
   if (method === "POST" && url === "/v1/machines/m1/branches") {
@@ -561,13 +562,20 @@ const server = createServer(async (req, res) => {
     res.writeHead(204);
     return res.end();
   }
-  if (method === "POST" && url === "/v1/machines/m1/stop")
+  if (method === "POST" && url === "/v1/machines/m1/stop") {
+    seen.lifecycle.push(`${method} ${url}`);
     return json(200, { state: "stopped" });
-  if (method === "POST" && url === "/v1/machines/m1/pause")
+  }
+  if (method === "POST" && url === "/v1/machines/m1/pause") {
+    seen.lifecycle.push(`${method} ${url}`);
     return json(200, { state: "paused" });
-  if (method === "POST" && url === "/v1/machines/m1/resume?waitReady=true")
+  }
+  if (method === "POST" && url === "/v1/machines/m1/resume?waitReady=true") {
+    seen.lifecycle.push(`${method} ${url}`);
     return json(200, { state: "started" });
+  }
   if (method === "DELETE" && url === "/v1/machines/m1") {
+    seen.lifecycle.push(`${method} ${url}`);
     res.writeHead(204);
     return res.end();
   }
@@ -1248,11 +1256,22 @@ async function main(): Promise<void> {
 
   // --- Machine.id + Machine.start (resume a stopped machine) ---
   check("machine exposes its id", m.id === "m1", m.id);
+  seen.lifecycle = [];
   await m.start(); // POST /start + wait-ready (both mocked) — must not throw
-  check("start() resumes a stopped machine without error", true);
+  check(
+    "start() resumes a stopped machine without error",
+    JSON.stringify(seen.lifecycle) === JSON.stringify(["POST /v1/machines/m1/start?waitReady=true"]),
+    JSON.stringify(seen.lifecycle),
+  );
+  seen.lifecycle = [];
   await m.pause();
   await m.resume();
-  check("pause/resume use their explicit REST routes", true);
+  check(
+    "pause/resume use their explicit REST routes",
+    JSON.stringify(seen.lifecycle) ===
+      JSON.stringify(["POST /v1/machines/m1/pause", "POST /v1/machines/m1/resume?waitReady=true"]),
+    JSON.stringify(seen.lifecycle),
+  );
 
   // --- complete with score/result, read the outcome back via status() ---
   const episode2 = await m.assign({ leaseId: "task-100" });
@@ -1388,9 +1407,14 @@ async function main(): Promise<void> {
   check("execStream is refused the same way", streamErr instanceof NotSupportedError, String(streamErr));
   echoUser = true;
 
+  seen.lifecycle = [];
   await m.stop();
   await m.delete();
-  check("stop + delete over REST (no throw)", true);
+  check(
+    "stop + delete over REST",
+    JSON.stringify(seen.lifecycle) === JSON.stringify(["POST /v1/machines/m1/stop", "DELETE /v1/machines/m1"]),
+    JSON.stringify(seen.lifecycle),
+  );
 
   // Cache disks: the account API, a machine started from one, and publishing.
   const cloud = { target: "cloud" as const, baseUrl, apiKey: "smk_test123" };
